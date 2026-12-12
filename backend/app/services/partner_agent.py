@@ -7,6 +7,7 @@ from pymongo.errors import PyMongoError
 from app import db
 from app.config import get_settings
 from app.prompts.partner import PARTNER_SYSTEM_PROMPT
+from app.schemas.turn import FluencyMetrics
 from app.services.errors import TurnProcessingError
 
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
@@ -21,6 +22,7 @@ async def generate_partner_reply(
     session_id: str,
     user_transcript: str,
     scenario: str,
+    fluency: FluencyMetrics,
 ) -> str:
     settings = get_settings()
     groq_api_key = (settings.groq_api_key or "").strip()
@@ -110,6 +112,7 @@ async def generate_partner_reply(
                     "session_id": session_id,
                     "role": "user",
                     "content": user_transcript,
+                    "fluency": fluency.model_dump(),
                     "created_at": created_at,
                 },
                 {

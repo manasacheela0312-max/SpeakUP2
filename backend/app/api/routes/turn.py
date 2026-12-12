@@ -7,6 +7,7 @@ from app.api.dependencies import get_current_user
 from app.schemas.turn import TurnResponse
 from app.services.audio_validation import validate_audio_upload
 from app.services.errors import TurnProcessingError
+from app.services.fluency import analyze_fluency
 from app.services.partner_agent import generate_partner_reply
 from app.services.quota import consume_turn_quota
 from app.services.stt import transcribe_audio
@@ -32,12 +33,19 @@ async def create_turn(
     user_id = current_user["uid"]
     await consume_turn_quota(user_id)
     try:
-        transcript = await transcribe_audio(
+        transcript, word_timings = await transcribe_audio(
             audio_bytes,
             audio.filename or "audio",
             content_type,
         )
-        reply = await generate_partner_reply(user_id, session_id, transcript, scenario)
+        fluency = analyze_fluency(transcript, word_timings)
+        reply = await generate_partner_reply(
+            user_id,
+            session_id,
+            transcript,
+            scenario,
+            fluency,
+        )
         audio_base64 = await synthesize_speech(reply)
     except TurnProcessingError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
@@ -48,4 +56,5 @@ async def create_turn(
         ai_reply_text=reply,
         audio_base64=audio_base64,
         latency_ms=round((time.perf_counter() - started_at) * 1000),
+        fluency=fluency,
     )

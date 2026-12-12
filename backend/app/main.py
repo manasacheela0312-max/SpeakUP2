@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.routes.sessions import router as sessions_router
 from app.api.routes.turn import router as turn_router
 from app.config import get_settings
 from app.db import check_mongodb, close_mongodb, connect_mongodb
@@ -33,6 +34,7 @@ app.add_middleware(
 )
 
 app.include_router(turn_router)
+app.include_router(sessions_router)
 
 
 @app.get("/api/health")
