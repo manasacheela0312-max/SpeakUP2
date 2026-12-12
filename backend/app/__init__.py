@@ -1,0 +1,1 @@
+"""SpeakUp FastAPI application package."""
