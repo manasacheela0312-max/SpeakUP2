@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     mongo_uri: str = "mongodb://localhost:27017"
     mongo_db_name: str = "speakup"
     cors_origins: str = "*"
+    groq_api_key: str | None = None
+    groq_chat_model: str = "openai/gpt-oss-20b"
+    deepgram_api_key: str | None = None
+    redis_url: str | None = None
+    dev_bypass_auth: bool = False
 
     @property
     def cors_origin_list(self) -> list[str]:

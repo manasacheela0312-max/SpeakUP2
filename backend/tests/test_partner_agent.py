@@ -1,0 +1,81 @@
+import asyncio
+from types import SimpleNamespace
+
+import app.services.partner_agent as partner_agent
+
+
+def test_partner_agent_uses_configured_model_and_strips_groq_key(monkeypatch) -> None:
+    captured_request: dict[str, object] = {}
+    saved_messages: list[dict[str, object]] = []
+
+    class FakeCursor:
+        def sort(self, sort_order):
+            return self
+
+        def limit(self, count):
+            return self
+
+        async def to_list(self, length):
+            return []
+
+    class FakeCollection:
+        def find(self, query):
+            return FakeCursor()
+
+        async def insert_many(self, messages):
+            saved_messages.extend(messages)
+
+    class FakeDatabase:
+        def __getitem__(self, collection_name):
+            return FakeCollection()
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "choices": [
+                    {"message": {"content": "That is great. What did you learn?"}}
+                ]
+            }
+
+    class FakeHttpClient:
+        def __init__(self, timeout):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, url, *, headers, json):
+            captured_request["headers"] = headers
+            captured_request["json"] = json
+            return FakeResponse()
+
+    monkeypatch.setattr(
+        partner_agent,
+        "get_settings",
+        lambda: SimpleNamespace(
+            groq_api_key=" test-key \n",
+            groq_chat_model="openai/gpt-oss-120b",
+        ),
+    )
+    monkeypatch.setattr(partner_agent.db, "mongo_database", FakeDatabase())
+    monkeypatch.setattr(partner_agent.httpx, "AsyncClient", FakeHttpClient)
+
+    reply = asyncio.run(
+        partner_agent.generate_partner_reply(
+            "user-1",
+            "session-1",
+            "I finished my project.",
+            "casual_chat",
+        )
+    )
+
+    assert reply == "That is great. What did you learn?"
+    assert captured_request["headers"] == {"Authorization": "Bearer test-key"}
+    assert captured_request["json"]["model"] == "openai/gpt-oss-120b"
+    assert len(saved_messages) == 2
