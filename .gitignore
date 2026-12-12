@@ -1,0 +1,15 @@
+# Environment secrets
+.env
+backend/.env
+
+# Python cache & virtual environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Temporary evaluation audio & screenshots
+eval_audio/
+backend/eval_audio/
+image.png
