@@ -1,0 +1,291 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
+
+class SpeakUpApiException implements Exception {
+  const SpeakUpApiException(this.message, {this.statusCode});
+
+  final String message;
+  final int? statusCode;
+
+  @override
+  String toString() => message;
+}
+
+class TurnFluency {
+  const TurnFluency({
+    required this.wpm,
+    required this.paceLabel,
+    required this.fillerCount,
+    required this.fillerWords,
+  });
+
+  final double wpm;
+  final String paceLabel;
+  final int fillerCount;
+  final Map<String, int> fillerWords;
+
+  factory TurnFluency.fromJson(Map<String, dynamic> json) {
+    final rawFillerWords = json['filler_words'] as Map<String, dynamic>? ?? {};
+    return TurnFluency(
+      wpm: (json['wpm'] as num).toDouble(),
+      paceLabel: json['pace_label'] as String,
+      fillerCount: (json['filler_count'] as num).toInt(),
+      fillerWords: rawFillerWords.map(
+        (word, count) => MapEntry(word, (count as num).toInt()),
+      ),
+    );
+  }
+}
+
+class TurnResult {
+  const TurnResult({
+    required this.userTranscript,
+    required this.aiReplyText,
+    required this.audioBase64,
+    required this.fluency,
+  });
+
+  final String userTranscript;
+  final String aiReplyText;
+  final String audioBase64;
+  final TurnFluency fluency;
+
+  factory TurnResult.fromJson(Map<String, dynamic> json) => TurnResult(
+    userTranscript: json['user_transcript'] as String,
+    aiReplyText: json['ai_reply_text'] as String,
+    audioBase64: json['audio_base64'] as String,
+    fluency: TurnFluency.fromJson(json['fluency'] as Map<String, dynamic>),
+  );
+}
+
+class GrammarUpgrade {
+  const GrammarUpgrade({
+    required this.original,
+    required this.improved,
+    required this.reason,
+  });
+
+  final String original;
+  final String improved;
+  final String reason;
+
+  factory GrammarUpgrade.fromJson(Map<String, dynamic> json) => GrammarUpgrade(
+    original: json['original'] as String,
+    improved: json['improved'] as String,
+    reason: json['reason'] as String,
+  );
+}
+
+class SessionSummary {
+  const SessionSummary({
+    required this.fluencyScore,
+    required this.averageWpm,
+    required this.totalFillerWords,
+    required this.totalLongPauses,
+    required this.turnCount,
+    required this.grammarUpgrades,
+    required this.coachingTips,
+  });
+
+  final int fluencyScore;
+  final double averageWpm;
+  final int totalFillerWords;
+  final int totalLongPauses;
+  final int turnCount;
+  final List<GrammarUpgrade> grammarUpgrades;
+  final List<String> coachingTips;
+
+  factory SessionSummary.fromJson(Map<String, dynamic> json) => SessionSummary(
+    fluencyScore: (json['fluency_score'] as num).toInt(),
+    averageWpm: (json['average_wpm'] as num).toDouble(),
+    totalFillerWords: (json['total_filler_words'] as num).toInt(),
+    totalLongPauses: (json['total_long_pauses'] as num).toInt(),
+    turnCount: (json['turn_count'] as num).toInt(),
+    grammarUpgrades: (json['grammar_upgrades'] as List<dynamic>)
+        .map(
+          (upgrade) => GrammarUpgrade.fromJson(upgrade as Map<String, dynamic>),
+        )
+        .toList(),
+    coachingTips: (json['coaching_tips'] as List<dynamic>)
+        .map((tip) => tip as String)
+        .toList(),
+  );
+}
+
+class SessionHistoryItem {
+  const SessionHistoryItem({
+    required this.sessionId,
+    required this.scenario,
+    required this.turnCount,
+    required this.averageWpm,
+    required this.fluencyScore,
+    required this.lastActiveAt,
+  });
+
+  final String sessionId;
+  final String scenario;
+  final int turnCount;
+  final double averageWpm;
+  final int fluencyScore;
+  final DateTime lastActiveAt;
+
+  factory SessionHistoryItem.fromJson(Map<String, dynamic> json) =>
+      SessionHistoryItem(
+        sessionId: json['session_id'] as String,
+        scenario: json['scenario'] as String,
+        turnCount: (json['turn_count'] as num).toInt(),
+        averageWpm: (json['average_wpm'] as num).toDouble(),
+        fluencyScore: (json['fluency_score'] as num).toInt(),
+        lastActiveAt: DateTime.parse(json['last_active_at'] as String),
+      );
+}
+
+class SpeakUpApi {
+  SpeakUpApi({String? baseUrl, http.Client? client})
+    : baseUrl = _normalizeBaseUrl(baseUrl ?? defaultBaseUrl),
+      _client = client ?? http.Client(),
+      _ownsClient = client == null;
+
+  final String baseUrl;
+  final http.Client _client;
+  final bool _ownsClient;
+
+  static String get defaultBaseUrl {
+    const configuredUrl = String.fromEnvironment('SPEAKUP_API_URL');
+    if (configuredUrl.isNotEmpty) {
+      return configuredUrl;
+    }
+    if (kIsWeb) {
+      return 'http://localhost:8000';
+    }
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return 'http://10.0.2.2:8000';
+    }
+    return 'http://localhost:8000';
+  }
+
+  static String _normalizeBaseUrl(String value) =>
+      value.endsWith('/') ? value.substring(0, value.length - 1) : value;
+
+  Map<String, String> _headers(String? idToken) {
+    final headers = <String, String>{'Accept': 'application/json'};
+    if (idToken != null && idToken.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $idToken';
+    }
+    return headers;
+  }
+
+  Uri _uri(String path) => Uri.parse('$baseUrl$path');
+
+  Map<String, dynamic> _decodeObjectResponse(int statusCode, String body) {
+    if (statusCode < 200 || statusCode >= 300) {
+      var message = 'Request failed with status $statusCode.';
+      try {
+        final decoded = jsonDecode(body);
+        if (decoded is Map<String, dynamic> && decoded['detail'] is String) {
+          message = decoded['detail'] as String;
+        }
+      } on FormatException {
+        // Keep the status message when the server does not return JSON.
+      }
+      throw SpeakUpApiException(message, statusCode: statusCode);
+    }
+
+    final decoded = jsonDecode(body);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('The API returned an invalid object.');
+    }
+    return decoded;
+  }
+
+  Future<TurnResult> sendTurn({
+    required String filePath,
+    required String sessionId,
+    String scenario = 'casual_chat',
+    String? idToken,
+  }) async {
+    final request = http.MultipartRequest('POST', _uri('/api/v1/turn'))
+      ..headers.addAll(_headers(idToken))
+      ..fields['session_id'] = sessionId
+      ..fields['scenario'] = scenario;
+
+    if (kIsWeb) {
+      final blobResponse = await _client.get(Uri.parse(filePath));
+      if (blobResponse.statusCode < 200 || blobResponse.statusCode >= 300) {
+        throw SpeakUpApiException(
+          'Unable to read the recorded audio (status '
+          '${blobResponse.statusCode}).',
+          statusCode: blobResponse.statusCode,
+        );
+      }
+      if (blobResponse.bodyBytes.isEmpty) {
+        throw const SpeakUpApiException('The recorded audio is empty.');
+      }
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          'audio',
+          blobResponse.bodyBytes,
+          filename: 'turn.wav',
+          contentType: MediaType('audio', 'wav'),
+        ),
+      );
+    } else {
+      request.files.add(
+        await http.MultipartFile.fromPath(
+          'audio',
+          filePath,
+          filename: 'turn.wav',
+          contentType: MediaType('audio', 'wav'),
+        ),
+      );
+    }
+
+    final response = await _client.send(request);
+    final body = await response.stream.bytesToString();
+    return TurnResult.fromJson(
+      _decodeObjectResponse(response.statusCode, body),
+    );
+  }
+
+  Future<SessionSummary> getSessionSummary(
+    String sessionId, {
+    String? idToken,
+  }) async {
+    final response = await _client.get(
+      _uri('/api/v1/sessions/${Uri.encodeComponent(sessionId)}/summary'),
+      headers: _headers(idToken),
+    );
+    return SessionSummary.fromJson(
+      _decodeObjectResponse(response.statusCode, response.body),
+    );
+  }
+
+  Future<List<SessionHistoryItem>> getSessions({String? idToken}) async {
+    final response = await _client.get(
+      _uri('/api/v1/sessions'),
+      headers: _headers(idToken),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      _decodeObjectResponse(response.statusCode, response.body);
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! List<dynamic>) {
+      throw const FormatException('The API returned an invalid session list.');
+    }
+    return decoded
+        .map(
+          (session) =>
+              SessionHistoryItem.fromJson(session as Map<String, dynamic>),
+        )
+        .toList();
+  }
+
+  void close() {
+    if (_ownsClient) {
+      _client.close();
+    }
+  }
+}
