@@ -17,6 +17,27 @@ WORD_PATTERN = re.compile(r"\b[\w']+\b")
 LONG_PAUSE_THRESHOLD_SECONDS = 1.5
 
 
+def compute_fluency_score(
+    average_wpm: float,
+    total_filler_words: int,
+    total_long_pauses: int,
+    total_words: int,
+) -> int:
+    if total_words <= 0:
+        return 0
+
+    pace_penalty = 0.0
+    if average_wpm < 100:
+        pace_penalty = min(30.0, (100 - average_wpm) * 0.6)
+    elif average_wpm > 155:
+        pace_penalty = min(30.0, (average_wpm - 155) * 0.6)
+
+    filler_ratio = total_filler_words / total_words if total_words > 0 else 0
+    filler_penalty = min(40.0, max(0.0, filler_ratio * 100))
+    pause_penalty = min(30.0, max(0, total_long_pauses) * 5.0)
+    return max(0, min(100, round(100 - pace_penalty - filler_penalty - pause_penalty)))
+
+
 def analyze_fluency(
     transcript: str,
     word_timings: list[WordTiming],

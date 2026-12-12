@@ -1,5 +1,7 @@
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.grammar_coach import GrammarUpgrade
+
 
 class CoachingTips(BaseModel):
     tips: list[str] = Field(min_length=2, max_length=2)
@@ -16,7 +18,9 @@ class CoachingTips(BaseModel):
 class SessionSummaryResponse(BaseModel):
     session_id: str
     average_wpm: float
+    fluency_score: int
     total_filler_words: int
     total_long_pauses: int
     turn_count: int
+    grammar_upgrades: list[GrammarUpgrade]
     coaching_tips: list[str] = Field(min_length=2, max_length=2)

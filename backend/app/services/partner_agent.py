@@ -112,6 +112,8 @@ async def generate_partner_reply(
                     "session_id": session_id,
                     "role": "user",
                     "content": user_transcript,
+                    "scenario": scenario,
+                    "transcript_word_count": len(user_transcript.split()),
                     "fluency": fluency.model_dump(),
                     "created_at": created_at,
                 },

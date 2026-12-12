@@ -89,3 +89,5 @@ def test_partner_agent_uses_configured_model_and_strips_groq_key(monkeypatch) ->
     assert captured_request["json"]["model"] == "openai/gpt-oss-120b"
     assert len(saved_messages) == 2
     assert saved_messages[0]["fluency"]["wpm"] == 120
+    assert saved_messages[0]["scenario"] == "casual_chat"
+    assert saved_messages[0]["transcript_word_count"] == 4

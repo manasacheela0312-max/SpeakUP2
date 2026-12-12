@@ -3,11 +3,26 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.dependencies import get_current_user
+from app.schemas.session_history import SessionHistoryItem
 from app.schemas.session_summary import SessionSummaryResponse
 from app.services.errors import TurnProcessingError
+from app.services.session_history import list_user_sessions
 from app.services.session_summary import summarize_session
 
 router = APIRouter()
+
+
+@router.get(
+    "/api/v1/sessions",
+    response_model=list[SessionHistoryItem],
+)
+async def get_sessions(
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> list[SessionHistoryItem]:
+    try:
+        return await list_user_sessions(current_user["uid"])
+    except TurnProcessingError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
 @router.get(

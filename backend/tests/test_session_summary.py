@@ -1,10 +1,9 @@
-import json
-
 from fastapi.testclient import TestClient
 
 import app.api.dependencies as dependencies_module
 import app.main as main_module
 import app.services.session_summary as session_summary
+from app.schemas.grammar_coach import GrammarCoachResult
 from app.main import app
 
 
@@ -21,7 +20,9 @@ def test_session_summary_aggregates_user_turns_and_returns_two_tips(
                     "average_wpm": 123.45,
                     "total_filler_words": 4,
                     "total_long_pauses": 2,
+                    "total_words": 20,
                     "turn_count": 3,
+                    "transcripts": ["I finished project.", "I am happy."],
                 }
             ]
 
@@ -34,45 +35,24 @@ def test_session_summary_aggregates_user_turns_and_returns_two_tips(
         def __getitem__(self, collection_name):
             return FakeCollection()
 
-    class FakeResponse:
-        def raise_for_status(self):
-            return None
-
-        def json(self):
-            return {
-                "choices": [
-                    {
-                        "message": {
-                            "content": json.dumps(
-                                {
-                                    "tips": [
-                                        "Pause briefly between ideas.",
-                                        "Keep practicing at your steady pace.",
-                                    ]
-                                }
-                            )
-                        }
-                    }
-                ]
-            }
-
-    class FakeHttpClient:
-        def __init__(self, timeout):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return None
-
-        async def post(self, url, *, headers, json):
-            captured_request["headers"] = headers
-            captured_request["json"] = json
-            return FakeResponse()
-
     async def get_current_user() -> dict[str, str]:
         return {"uid": "user-123"}
+
+    async def coach_session_transcripts(transcripts):
+        assert transcripts == ["I finished project.", "I am happy."]
+        return GrammarCoachResult(
+            grammar_upgrades=[
+                {
+                    "original": "I finished project.",
+                    "improved": "I finished the project.",
+                    "reason": "Use an article before a singular countable noun.",
+                }
+            ],
+            coaching_tips=[
+                "Keep practicing natural article use.",
+                "Your clear ideas are a strong base.",
+            ],
+        )
 
     async def mongo_connects() -> bool:
         return True
@@ -83,17 +63,9 @@ def test_session_summary_aggregates_user_turns_and_returns_two_tips(
     monkeypatch.setattr(session_summary.db, "mongo_database", FakeDatabase())
     monkeypatch.setattr(
         session_summary,
-        "get_settings",
-        lambda: type(
-            "Settings",
-            (),
-            {
-                "groq_api_key": " key ",
-                "groq_chat_model": "openai/gpt-oss-20b",
-            },
-        )(),
+        "coach_session_transcripts",
+        coach_session_transcripts,
     )
-    monkeypatch.setattr(session_summary.httpx, "AsyncClient", FakeHttpClient)
     monkeypatch.setitem(
         app.dependency_overrides,
         dependencies_module.get_current_user,
@@ -109,19 +81,24 @@ def test_session_summary_aggregates_user_turns_and_returns_two_tips(
     assert response.json() == {
         "session_id": "session-123",
         "average_wpm": 123.45,
+        "fluency_score": 70,
         "total_filler_words": 4,
         "total_long_pauses": 2,
         "turn_count": 3,
+        "grammar_upgrades": [
+            {
+                "original": "I finished project.",
+                "improved": "I finished the project.",
+                "reason": "Use an article before a singular countable noun.",
+            }
+        ],
         "coaching_tips": [
-            "Pause briefly between ideas.",
-            "Keep practicing at your steady pace.",
+            "Keep practicing natural article use.",
+            "Your clear ideas are a strong base.",
         ],
     }
     assert captured_pipeline[0]["$match"] == {
         "user_id": "user-123",
         "session_id": "session-123",
         "role": "user",
-        "fluency": {"$exists": True},
     }
-    assert captured_request["headers"]["Authorization"] == "Bearer key"
-    assert captured_request["json"]["model"] == "openai/gpt-oss-20b"
