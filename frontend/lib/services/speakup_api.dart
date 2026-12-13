@@ -153,18 +153,26 @@ class SpeakUpApi {
   final http.Client _client;
   final bool _ownsClient;
 
+  // static String get defaultBaseUrl {
+  //   const configuredUrl = String.fromEnvironment('SPEAKUP_API_URL');
+  //   if (configuredUrl.isNotEmpty) {
+  //     return configuredUrl;
+  //   }
+  //   if (kIsWeb) {
+  //     return 'http://localhost:8000';
+  //   }
+  //   if (defaultTargetPlatform == TargetPlatform.android) {
+  //     return 'http://10.0.2.2:8000';
+  //   }
+  //   return 'http://localhost:8000';
+  // }
+
   static String get defaultBaseUrl {
-    const configuredUrl = String.fromEnvironment('SPEAKUP_API_URL');
-    if (configuredUrl.isNotEmpty) {
-      return configuredUrl;
-    }
-    if (kIsWeb) {
-      return 'http://localhost:8000';
-    }
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://10.0.2.2:8000';
-    }
-    return 'http://localhost:8000';
+    const configuredUrl = String.fromEnvironment(
+      'SPEAKUP_API_URL',
+      defaultValue: 'https://your-render-service.onrender.com',
+    );
+    return configuredUrl;
   }
 
   static String _normalizeBaseUrl(String value) =>

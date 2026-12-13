@@ -25,9 +25,19 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# app.add_middleware(
+#     CORSMiddleware,
+#     allow_origins=settings.cors_origin_list,
+#     allow_credentials=True,
+#     allow_methods=["*"],
+#     allow_headers=["*"],
+# )
+
+use_wildcard = settings.cors_origin_list == ["*"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origin_list,
+    allow_origins=[] if use_wildcard else settings.cors_origin_list,
+    allow_origin_regex=r"https?://.*" if use_wildcard else None,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
