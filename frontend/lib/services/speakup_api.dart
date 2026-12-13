@@ -170,7 +170,7 @@ class SpeakUpApi {
   static String get defaultBaseUrl {
     const configuredUrl = String.fromEnvironment(
       'SPEAKUP_API_URL',
-      defaultValue: 'https://your-render-service.onrender.com',
+      defaultValue: 'https://speakup-t4hy.onrender.com',
     );
     return configuredUrl;
   }
