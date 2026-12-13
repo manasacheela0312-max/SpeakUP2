@@ -3,7 +3,7 @@ import 'dart:convert';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
@@ -292,14 +292,11 @@ class _PracticeScreenState extends State<PracticeScreen> {
                     label: 'Fillers',
                     value: _lastFluency?.fillerCount.toString() ?? '—',
                   ),
-                  if (_lastFluency != null) ...[
-                    const SizedBox(width: 10),
-                    _FluencyBadge(
-                      icon: Icons.tune_rounded,
-                      label: 'Pace',
-                      value: _lastFluency!.paceLabel,
-                    ),
-                  ],
+                  _FluencyBadge(
+  icon: Icons.tune_rounded,
+  label: 'Pace',
+  value: _lastFluency?.paceLabel ?? '—',
+),
                 ],
               ),
               const SizedBox(height: 14),

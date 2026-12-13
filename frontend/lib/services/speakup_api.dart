@@ -20,12 +20,14 @@ class TurnFluency {
     required this.paceLabel,
     required this.fillerCount,
     required this.fillerWords,
+    required this.longPauses,
   });
 
   final double wpm;
   final String paceLabel;
   final int fillerCount;
   final Map<String, int> fillerWords;
+   final List<Map<String, dynamic>> longPauses;
 
   factory TurnFluency.fromJson(Map<String, dynamic> json) {
     final rawFillerWords = json['filler_words'] as Map<String, dynamic>? ?? {};
@@ -36,6 +38,9 @@ class TurnFluency {
       fillerWords: rawFillerWords.map(
         (word, count) => MapEntry(word, (count as num).toInt()),
       ),
+      longPauses: (json['long_pauses'] as List<dynamic>? ?? [])
+    .map((pause) => Map<String, dynamic>.from(pause as Map))
+    .toList(),
     );
   }
 }
