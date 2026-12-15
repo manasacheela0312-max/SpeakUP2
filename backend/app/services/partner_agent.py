@@ -1,4 +1,5 @@
 import logging
+import re
 from datetime import datetime, timezone
 
 import httpx
@@ -6,7 +7,8 @@ from pymongo.errors import PyMongoError
 
 from app import db
 from app.config import get_settings
-from app.prompts.partner import PARTNER_SYSTEM_PROMPT
+from app.prompts.partner import PARTNER_SYSTEM_PROMPT, guided_prompt
+from app.schemas.practice import GuidedStart
 from app.schemas.turn import FluencyMetrics
 from app.services.errors import TurnProcessingError
 
@@ -22,7 +24,8 @@ async def generate_partner_reply(
     session_id: str,
     user_transcript: str,
     scenario: str,
-    fluency: FluencyMetrics,
+    fluency: FluencyMetrics | None,
+    opening: GuidedStart | None = None,
 ) -> str:
     settings = get_settings()
     groq_api_key = (settings.groq_api_key or "").strip()
@@ -53,8 +56,18 @@ async def generate_partner_reply(
         ) from exc
     history.reverse()
 
+    if opening and history:
+        if len(history) == 1 and history[0].get("plan") == opening.model_dump():
+            return history[0]["content"]
+        raise TurnProcessingError("Session already started.", 409)
+    plan = opening.model_dump() if opening else next(
+        (m["plan"] for m in reversed(history) if m.get("plan")), None
+    )
+    if plan and scenario != plan["scenario"]:
+        raise TurnProcessingError("Start another session to change scenarios.", 409)
+    prompt = PARTNER_SYSTEM_PROMPT + (guided_prompt(plan) if plan else "")
     messages = [
-        {"role": "system", "content": PARTNER_SYSTEM_PROMPT},
+        {"role": "system", "content": prompt},
         *[
             {"role": message["role"], "content": message["content"]}
             for message in history
@@ -65,7 +78,8 @@ async def generate_partner_reply(
             "role": "user",
             "content": (
                 f"Practice scenario: {scenario}\n"
-                f"Learner said: {user_transcript}"
+                + ("Start with a welcoming opening question." if opening
+                   else f"Learner said: {user_transcript}")
             ),
         },
     ]
@@ -103,29 +117,29 @@ async def generate_partner_reply(
             status_code=502,
         )
 
+    if plan:
+        reply = _guided_question(reply)
+    sentences = re.split(r"(?<=[.!?])\s+", reply)
+    if len(sentences) > 2 or not reply.endswith("?") or reply.count("?") != 1:
+        raise TurnProcessingError("Please retry for a shorter follow-up.", 502)
+    if plan and any(
+        m["role"] == "assistant" and m["content"].casefold().endswith(sentences[-1].casefold())
+        for m in history
+    ):
+        raise TurnProcessingError("The coach repeated a question. Please retry.", 502)
+
     created_at = datetime.now(timezone.utc)
     try:
-        await db.mongo_database[MESSAGE_COLLECTION].insert_many(
-            [
-                {
-                    "user_id": user_id,
-                    "session_id": session_id,
-                    "role": "user",
-                    "content": user_transcript,
-                    "scenario": scenario,
-                    "transcript_word_count": len(user_transcript.split()),
-                    "fluency": fluency.model_dump(),
-                    "created_at": created_at,
-                },
-                {
-                    "user_id": user_id,
-                    "session_id": session_id,
-                    "role": "assistant",
-                    "content": reply,
-                    "created_at": created_at,
-                },
-            ]
-        )
+        common = {"user_id": user_id, "session_id": session_id, "created_at": created_at}
+        rows = []
+        if fluency is not None:
+            rows.append({
+                **common, "role": "user", "content": user_transcript,
+                "scenario": scenario, "transcript_word_count": len(user_transcript.split()),
+                "fluency": fluency.model_dump(),
+            })
+        rows.append({**common, "role": "assistant", "content": reply, "plan": plan})
+        await db.mongo_database[MESSAGE_COLLECTION].insert_many(rows)
     except PyMongoError as exc:
         logger.exception("Unable to save conversation messages")
         raise TurnProcessingError(
@@ -133,3 +147,14 @@ async def generate_partner_reply(
             status_code=503,
         ) from exc
     return reply
+
+
+def _guided_question(reply: str) -> str:
+    """Keep one generated question and at most one introductory statement."""
+    sentences = re.split(r"(?<=[.!?])\s+", reply)
+    if len(sentences) <= 2 and reply.count("?") <= 1:
+        return reply
+    if not sentences[-1].endswith("?"):
+        return reply  # the normal response validator rejects malformed endings
+    intro = sentences[0] if sentences[0].endswith((".", "!")) else ""
+    return " ".join(filter(None, [intro, sentences[-1]]))

@@ -1,11 +1,11 @@
 {
-    "name": "frontend",
-    "short_name": "frontend",
+    "name": "SpeakUp",
+    "short_name": "SpeakUp",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#FFFFFF",
+    "theme_color": "#2F4156",
+    "description": "Practise spoken English with an AI partner, hear word pronunciations and review personalized feedback.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

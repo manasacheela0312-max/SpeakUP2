@@ -24,3 +24,8 @@ class SessionSummaryResponse(BaseModel):
     turn_count: int
     grammar_upgrades: list[GrammarUpgrade]
     coaching_tips: list[str] = Field(min_length=2, max_length=2)
+    filler_rate: float
+    filler_words: dict[str, int]
+    repetitions: dict[str, int]
+    openings: dict[str, int]
+    total_words: int

@@ -5,6 +5,7 @@ import 'screens/account_screen.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/home_screen.dart';
 import 'services/auth_service.dart';
+import 'widgets/brand.dart';
 
 void main() => runApp(const SpeakUpApp());
 
@@ -18,6 +19,31 @@ class SpeakUpApp extends StatefulWidget {
 class _SpeakUpAppState extends State<SpeakUpApp> {
   late Future<Profile?> session = widget.auth.restore();
 
+  final navigator = GlobalKey<NavigatorState>();
+  final messenger = GlobalKey<ScaffoldMessengerState>();
+  final landingScroll = ScrollController(keepScrollOffset: false);
+  bool landing = false;
+  AppDestination destination = AppDestination.dashboard;
+
+  @override
+  void dispose() {
+    landingScroll.dispose();
+    super.dispose();
+  }
+
+  void goHome() {
+    messenger.currentState?.removeCurrentSnackBar();
+    navigator.currentState?.popUntil((route) => route.isFirst);
+    setState(() => landing = true);
+    if (landingScroll.hasClients) {
+      landingScroll.animateTo(
+        0,
+        duration: const Duration(milliseconds: 400),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
   void updateSession(Future<Profile?> next) {
     setState(() {
       session = next;
@@ -26,15 +52,37 @@ class _SpeakUpAppState extends State<SpeakUpApp> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
+    navigatorKey: navigator,
+    scaffoldMessengerKey: messenger,
+    builder: (_, child) => HomeNavigation(open: goHome, child: child!),
     debugShowCheckedModeBanner: false,
     title: 'SpeakUp',
     theme: ThemeData(
       useMaterial3: true,
       colorScheme: ColorScheme.fromSeed(
-        seedColor: HomeScreen.primaryPurple,
-        primary: const Color(0xFF6244C3),
+        seedColor: teal,
+        primary: navy,
+        secondary: teal,
+        primaryContainer: sky,
+        secondaryContainer: sky,
+        surface: Colors.white,
+        onSurface: navy,
+        outlineVariant: sky,
       ),
-      scaffoldBackgroundColor: HomeScreen.background,
+      scaffoldBackgroundColor: const Color(0xFFF6F8FA),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Colors.white,
+        foregroundColor: navy,
+        centerTitle: false,
+      ),
+      navigationBarTheme: const NavigationBarThemeData(
+        backgroundColor: Colors.white,
+        indicatorColor: sky,
+      ),
+      navigationRailTheme: const NavigationRailThemeData(
+        backgroundColor: Colors.white,
+        indicatorColor: sky,
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: Colors.white,
@@ -80,26 +128,42 @@ class _SpeakUpAppState extends State<SpeakUpApp> {
           );
         }
         final profile = snapshot.data;
-        if (profile != null) {
-          return DashboardScreen(
-            key: ValueKey(profile.id),
-            profile: profile,
-            auth: widget.auth,
-            onLogout: () => updateSession(Future.value(null)),
-          );
-        }
-        return HomeScreen(
-          onStart: (register) async {
-            final user = await Navigator.of(context).push<Profile>(
+        Future<void> open(
+          AppDestination target, {
+          bool register = false,
+        }) async {
+          Profile? user = profile;
+          if (user == null) {
+            user = await Navigator.of(context).push<Profile>(
               MaterialPageRoute(
                 builder: (_) =>
                     AccountScreen(auth: widget.auth, register: register),
               ),
             );
-            if (user != null && mounted) {
-              updateSession(Future.value(user));
-            }
-          },
+            if (user == null || !mounted) return;
+          }
+          setState(() {
+            destination = target;
+            landing = false;
+            if (profile == null) session = Future.value(user);
+          });
+        }
+
+        return AnimatedSwitcher(
+          duration: const Duration(milliseconds: 240),
+          child: profile == null || landing
+              ? HomeScreen(
+                  controller: landingScroll,
+                  signedIn: profile != null,
+                  onOpen: open,
+                )
+              : DashboardScreen(
+                  key: ValueKey(profile.id),
+                  profile: profile,
+                  initialDestination: destination,
+                  auth: widget.auth,
+                  onLogout: () => updateSession(Future.value(null)),
+                ),
         );
       },
     ),

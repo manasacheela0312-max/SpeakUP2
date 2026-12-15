@@ -4,6 +4,7 @@ from pymongo.errors import PyMongoError
 
 from app import db
 from app.schemas.session_history import SessionHistoryItem
+from app.services.disfluency import session_patterns
 from app.services.errors import TurnProcessingError
 from app.services.fluency import compute_fluency_score
 
@@ -30,6 +31,7 @@ async def list_user_sessions(user_id: str) -> list[SessionHistoryItem]:
                     "$first": {"$ifNull": ["$scenario", "casual_chat"]}
                 },
                 "turn_count": {"$sum": 1},
+                "analysis": {"$push": {"$ifNull": ["$patterns", "$content"]}},
                 "average_wpm": {"$avg": "$fluency.wpm"},
                 "total_filler_words": {
                     "$sum": {"$ifNull": ["$fluency.filler_count", 0]}
@@ -68,6 +70,7 @@ async def list_user_sessions(user_id: str) -> list[SessionHistoryItem]:
                 int(session.get("total_filler_words") or 0),
                 int(session.get("total_long_pauses") or 0),
                 int(session.get("total_words") or 0),
+                sum(session_patterns(session.get("analysis", []))[0].values()),
             ),
             last_active_at=session["last_active_at"],
         )

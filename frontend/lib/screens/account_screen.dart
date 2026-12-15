@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../widgets/brand.dart';
+
 import '../services/auth_service.dart';
 
 class AccountScreen extends StatefulWidget {
@@ -56,107 +58,126 @@ class _AccountScreenState extends State<AccountScreen> {
     return PopScope(
       canPop: !busy,
       child: Scaffold(
-        appBar: AppBar(title: const Text('SpeakUp')),
+        appBar: AppBar(title: SpeakUpBrand(enabled: !busy)),
         body: SafeArea(
           child: Center(
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(24),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 440),
-                child: Form(
-                  key: form,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: 16,
-                    children: [
-                      Text(
-                        register ? 'Let’s get started' : 'Welcome back',
-                        style: Theme.of(context).textTheme.headlineMedium,
-                      ),
-                      const Text(
-                        'Local prototype • Accounts and progress stay on this device. Use a unique practice password.',
-                      ),
-                      if (register)
-                        TextFormField(
-                          controller: name,
-                          enabled: !busy,
-                          textCapitalization: TextCapitalization.words,
-                          decoration: const InputDecoration(labelText: 'Name'),
-                          validator: validateName,
-                        ),
-                      TextFormField(
-                        controller: email,
-                        enabled: !busy,
-                        keyboardType: TextInputType.emailAddress,
-                        autocorrect: false,
-                        decoration: const InputDecoration(labelText: 'Email'),
-                        validator: (v) =>
-                            RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
-                                .hasMatch(v!.trim())
-                            ? null
-                            : 'Enter a valid email.',
-                      ),
-                      TextFormField(
-                        controller: password,
-                        enabled: !busy,
-                        obscureText: hidden,
-                        enableSuggestions: false,
-                        autocorrect: false,
-                        onFieldSubmitted: (_) => submit(),
-                        decoration: InputDecoration(
-                          labelText: 'Password',
-                          helperText: register ? 'At least 8 characters' : null,
-                          suffixIcon: IconButton(
-                            tooltip: hidden ? 'Show password' : 'Hide password',
-                            onPressed: () => setState(() => hidden = !hidden),
-                            icon: Icon(
-                              hidden
-                                  ? Icons.visibility_outlined
-                                  : Icons.visibility_off_outlined,
+                child: Card(
+                  elevation: 1,
+                  shadowColor: Colors.black12,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Form(
+                      key: form,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 16,
+                        children: [
+                          Text(
+                            register ? 'Let’s get started' : 'Welcome back',
+                            style: Theme.of(context).textTheme.headlineMedium,
+                          ),
+                          const Text(
+                            'Your account stays on this device. Voice practice uses online services and saves transcripts on the server.',
+                          ),
+                          if (register)
+                            TextFormField(
+                              controller: name,
+                              enabled: !busy,
+                              textCapitalization: TextCapitalization.words,
+                              decoration: const InputDecoration(
+                                labelText: 'Name',
+                              ),
+                              validator: validateName,
+                            ),
+                          TextFormField(
+                            controller: email,
+                            enabled: !busy,
+                            keyboardType: TextInputType.emailAddress,
+                            autocorrect: false,
+                            decoration: const InputDecoration(
+                              labelText: 'Email',
+                            ),
+                            validator: (v) =>
+                                RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
+                                    .hasMatch(v!.trim())
+                                ? null
+                                : 'Enter a valid email.',
+                          ),
+                          TextFormField(
+                            controller: password,
+                            enabled: !busy,
+                            obscureText: hidden,
+                            enableSuggestions: false,
+                            autocorrect: false,
+                            onFieldSubmitted: (_) => submit(),
+                            decoration: InputDecoration(
+                              labelText: 'Password',
+                              helperText: register
+                                  ? 'At least 8 characters'
+                                  : null,
+                              suffixIcon: IconButton(
+                                tooltip: hidden
+                                    ? 'Show password'
+                                    : 'Hide password',
+                                onPressed: () =>
+                                    setState(() => hidden = !hidden),
+                                icon: Icon(
+                                  hidden
+                                      ? Icons.visibility_outlined
+                                      : Icons.visibility_off_outlined,
+                                ),
+                              ),
+                            ),
+                            validator: (v) => v!.isEmpty
+                                ? 'Enter your password.'
+                                : register && v.trim().length < 8
+                                ? 'Use at least 8 characters.'
+                                : null,
+                          ),
+                          if (error != null)
+                            Text(
+                              error!,
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                          FilledButton(
+                            onPressed: busy ? null : submit,
+                            child: busy
+                                ? const SizedBox.square(
+                                    dimension: 20,
+                                    child: CircularProgressIndicator(),
+                                  )
+                                : Text(action),
+                          ),
+                          TextButton(
+                            onPressed: busy
+                                ? null
+                                : () {
+                                    form.currentState!.reset();
+                                    password.clear();
+                                    setState(() {
+                                      register = !register;
+                                      error = null;
+                                      hidden = true;
+                                    });
+                                  },
+                            child: Text(
+                              register
+                                  ? 'Already registered? Log in'
+                                  : 'Create account',
                             ),
                           ),
-                        ),
-                        validator: (v) => v!.isEmpty
-                            ? 'Enter your password.'
-                            : register && v.trim().length < 8
-                            ? 'Use at least 8 characters.'
-                            : null,
+                        ],
                       ),
-                      if (error != null)
-                        Text(
-                          error!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                      FilledButton(
-                        onPressed: busy ? null : submit,
-                        child: busy
-                            ? const SizedBox.square(
-                                dimension: 20,
-                                child: CircularProgressIndicator(),
-                              )
-                            : Text(action),
-                      ),
-                      TextButton(
-                        onPressed: busy
-                            ? null
-                            : () {
-                                form.currentState!.reset();
-                                password.clear();
-                                setState(() {
-                                  register = !register;
-                                  error = null;
-                                  hidden = true;
-                                });
-                              },
-                        child: Text(
-                          register
-                              ? 'Already registered? Log in'
-                              : 'Create account',
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),

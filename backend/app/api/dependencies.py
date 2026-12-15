@@ -1,4 +1,5 @@
 import asyncio
+import re
 import logging
 import threading
 from typing import Any
@@ -39,6 +40,11 @@ async def get_current_user(
             and settings.app_env.lower() == "development"
             and settings.dev_bypass_auth
         ):
+            profile = request.headers.get("x-development-profile")
+            if profile is not None:
+                if not re.fullmatch(r"[a-zA-Z0-9_-]{22}==", profile):
+                    raise HTTPException(400, "Invalid development profile")
+                return {"uid": f"dev-profile:{profile}"}
             return {"uid": "dev-local-user"}
         raise HTTPException(status_code=401, detail="Authentication is required")
 

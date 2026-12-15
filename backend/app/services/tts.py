@@ -1,3 +1,4 @@
+import asyncio
 import base64
 
 import aiohttp
@@ -12,9 +13,10 @@ async def synthesize_speech(text: str) -> str:
     communication = edge_tts.Communicate(text, VOICE)
     audio_chunks: list[bytes] = []
     try:
-        async for chunk in communication.stream():
-            if chunk["type"] == "audio":
-                audio_chunks.append(chunk["data"])
+        async with asyncio.timeout(20):
+            async for chunk in communication.stream():
+                if chunk["type"] == "audio":
+                    audio_chunks.append(chunk["data"])
     except (edge_tts.exceptions.EdgeTTSException, aiohttp.ClientError, TimeoutError) as exc:
         raise TurnProcessingError(
             "Speech synthesis failed: check the network connection and retry.",

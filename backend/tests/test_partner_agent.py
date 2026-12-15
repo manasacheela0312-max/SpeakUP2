@@ -5,6 +5,14 @@ import app.services.partner_agent as partner_agent
 from app.schemas.turn import FluencyMetrics
 
 
+def test_guided_reply_keeps_one_generated_topic_question():
+    assert partner_agent._guided_question(
+        "Hi there! How are you feeling?  \nWhich topic did you choose?"
+    ) == "Hi there! Which topic did you choose?"
+    assert partner_agent._guided_question("Ready? What did you build?") == "What did you build?"
+    assert partner_agent._guided_question("Welcome. What did you build?") == "Welcome. What did you build?"
+
+
 def test_partner_agent_uses_configured_model_and_strips_groq_key(monkeypatch) -> None:
     captured_request: dict[str, object] = {}
     saved_messages: list[dict[str, object]] = []

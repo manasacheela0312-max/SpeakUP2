@@ -1,12 +1,15 @@
 import logging
+from collections import Counter
 
 from pymongo.errors import PyMongoError
 
 from app import db
 from app.schemas.session_summary import SessionSummaryResponse
+from app.services.disfluency import session_patterns
 from app.services.errors import TurnProcessingError
 from app.services.fluency import compute_fluency_score
 from app.services.grammar_coach import coach_session_transcripts
+from app.services.quota import consume_turn_quota
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +34,11 @@ async def summarize_session(
                 "role": "user",
             }
         },
+        {"$sort": {"created_at": 1, "_id": 1}},
         {
             "$group": {
+                "latest": {"$last": "$_id"},
+                "scorecard": {"$last": "$scorecard"},
                 "_id": None,
                 "average_wpm": {"$avg": "$fluency.wpm"},
                 "total_filler_words": {
@@ -45,7 +51,9 @@ async def summarize_session(
                     "$sum": {"$ifNull": ["$transcript_word_count", 0]}
                 },
                 "turn_count": {"$sum": 1},
+                "analysis": {"$push": {"$ifNull": ["$patterns", "$content"]}},
                 "transcripts": {"$push": "$content"},
+                "fillers": {"$push": "$fluency.filler_words"},
             }
         },
     ]
@@ -68,9 +76,19 @@ async def summarize_session(
         "turn_count": int(totals.get("turn_count") or 0),
         "total_words": int(totals.get("total_words") or 0),
     }
+    if not summary["total_words"]:
+        raise TurnProcessingError("Speak at least once to get a scorecard.", 404)
+    cached = totals.get("scorecard")
+    if cached and cached.get("turn_count") == summary["turn_count"]:
+        return SessionSummaryResponse.model_validate(cached)
+    repetitions, openings = session_patterns(totals.get("analysis", totals["transcripts"]))
+    counts = Counter()
+    for group in totals.get("fillers", []):
+        counts.update(group or {})
+    await consume_turn_quota(user_id)
     coach_result = await coach_session_transcripts(totals.get("transcripts", []))
 
-    return SessionSummaryResponse(
+    result = SessionSummaryResponse(
         session_id=session_id,
         average_wpm=summary["average_wpm"],
         fluency_score=compute_fluency_score(
@@ -78,10 +96,34 @@ async def summarize_session(
             summary["total_filler_words"],
             summary["total_long_pauses"],
             summary["total_words"],
+            sum(repetitions.values()),
         ),
         total_filler_words=summary["total_filler_words"],
         total_long_pauses=summary["total_long_pauses"],
         turn_count=summary["turn_count"],
+        total_words=summary["total_words"],
+        filler_rate=round(100 * summary["total_filler_words"] / summary["total_words"], 2),
+        filler_words=dict(counts),
+        repetitions=repetitions,
+        openings=openings,
         grammar_upgrades=coach_result.grammar_upgrades,
         coaching_tips=coach_result.coaching_tips,
     )
+    # A new turn naturally invalidates the cache. Never upsert a deleted message.
+    try:
+        await db.mongo_database[MESSAGE_COLLECTION].update_one(
+            {"_id": totals["latest"], "user_id": user_id, "session_id": session_id},
+            {"$set": {"scorecard": result.model_dump()}},
+        )
+    except PyMongoError as exc:
+        raise TurnProcessingError("Unable to save your scorecard. Please retry.", 503) from exc
+    return result
+
+
+async def delete_practice_data(user_id: str) -> None:
+    if db.mongo_database is None:
+        raise TurnProcessingError("Conversation storage unavailable.", 503)
+    try:
+        await db.mongo_database[MESSAGE_COLLECTION].delete_many({"user_id": user_id})
+    except PyMongoError as exc:
+        raise TurnProcessingError("Could not delete practice history.", 503) from exc

@@ -4,6 +4,9 @@ import 'dart:convert';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../widgets/brand.dart';
+
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
@@ -15,11 +18,13 @@ class PracticeScreen extends StatefulWidget {
   const PracticeScreen({
     super.key,
     this.api,
+    this.plan,
     this.idToken,
     this.account,
     this.initialScenario = "casual_chat",
   });
 
+  final Map<String, dynamic>? plan;
   final SpeakUpApi? api;
   final String? idToken;
   final AccountStore? account;
@@ -33,16 +38,19 @@ class _PracticeScreenState extends State<PracticeScreen> {
   final _timer = Stopwatch();
   Duration _speaking = Duration.zero;
 
-  late final SpeakUpApi _api = widget.api ?? SpeakUpApi();
+  late final SpeakUpApi _api =
+      widget.api ?? SpeakUpApi(profileId: widget.account?.uid);
   late final String _sessionId =
       'session_${DateTime.now().microsecondsSinceEpoch}';
-  final List<_ChatMessage> _messages = [
-    const _ChatMessage(
-      isAssistant: true,
-      text: 'Namaste! Pick a scenario and tap the mic to start speaking.',
-    ),
+  late final List<_ChatMessage> _messages = [
+    if (widget.plan == null)
+      const _ChatMessage(
+        isAssistant: true,
+        text: 'Namaste! Pick a scenario and tap the mic to start speaking.',
+      ),
   ];
 
+  Timer? _cutoff;
   AudioRecorder? _recorder;
   AudioPlayer? _audioPlayer;
   late String _selectedScenario = widget.initialScenario;
@@ -51,8 +59,46 @@ class _PracticeScreenState extends State<PracticeScreen> {
   bool _isRecording = false;
   bool _isBusy = false;
 
+  String? _lastAudio, _openingError;
+  bool get _needsOpening => widget.plan != null && _messages.isEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_needsOpening) _open();
+  }
+
+  Future<void> _open() async {
+    setState(() {
+      _isBusy = true;
+      _openingError = null;
+    });
+    try {
+      final reply = await _api.start(
+        _sessionId,
+        _selectedScenario,
+        widget.plan!,
+        widget.idToken,
+      );
+      if (!mounted) return;
+      setState(
+        () => _messages.add(_ChatMessage(isAssistant: true, text: reply.text)),
+      );
+      await _playReply(reply.audio);
+    } catch (e) {
+      if (_needsOpening) {
+        _openingError = e.toString();
+      } else {
+        _showError(e);
+      }
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
+  }
+
   @override
   void dispose() {
+    _cutoff?.cancel();
     final recorder = _recorder;
     if (recorder != null) {
       unawaited(recorder.dispose());
@@ -90,7 +136,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
   }
 
   Future<void> _startRecording() async {
+    setState(() => _isBusy = true);
     try {
+      await _audioPlayer?.stop();
       final recorder = _recorder ??= AudioRecorder();
       if (!await recorder.hasPermission()) {
         throw StateError('Microphone permission is required to practice.');
@@ -109,13 +157,17 @@ class _PracticeScreenState extends State<PracticeScreen> {
           ..start();
         _recordingPath = path;
         _isRecording = true;
+        _cutoff = Timer(const Duration(seconds: 89), _stopAndSendRecording);
       });
     } catch (error) {
       _showError(error);
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
     }
   }
 
   Future<void> _stopAndSendRecording() async {
+    _cutoff?.cancel();
     final recorder = _recorder;
     if (recorder == null) {
       return;
@@ -165,8 +217,24 @@ class _PracticeScreenState extends State<PracticeScreen> {
   }
 
   Future<void> _playReply(String audioBase64) async {
+    if (audioBase64.isEmpty) {
+      _lastAudio = null;
+      _showError(
+        'Voice output is unavailable. You can continue with the text reply.',
+      );
+      return;
+    }
+    _lastAudio = audioBase64;
     final player = _audioPlayer ??= AudioPlayer();
-    await player.play(BytesSource(base64Decode(audioBase64)));
+    try {
+      await player
+          .play(BytesSource(base64Decode(audioBase64), mimeType: 'audio/mpeg'))
+          .timeout(const Duration(seconds: 10));
+    } on TimeoutException {
+      throw const SpeakUpApiException(
+        'Allow sound and tap Replay to hear the question.',
+      );
+    }
   }
 
   Future<void> _endSession() async {
@@ -184,6 +252,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
       if (!mounted) {
         return;
       }
+      var saved = true;
       if (widget.account != null && summary.turnCount > 0) {
         try {
           await widget.account!.record(
@@ -192,9 +261,11 @@ class _PracticeScreenState extends State<PracticeScreen> {
               _selectedScenario,
               _speaking,
               summary,
+              focus: widget.plan?['focus'],
             ),
           );
         } catch (_) {
+          saved = false;
           _showError(
             'Could not save your progress. Open the scorecard again to retry.',
           );
@@ -210,6 +281,13 @@ class _PracticeScreenState extends State<PracticeScreen> {
         showDragHandle: true,
         builder: (context) => _SessionScorecard(summary: summary),
       );
+      if (mounted &&
+          saved &&
+          summary.turnCount > 0 &&
+          ModalRoute.of(context)?.isCurrent == true &&
+          Navigator.canPop(context)) {
+        Navigator.pop(context);
+      }
     } catch (error) {
       _showError(error);
     } finally {
@@ -233,19 +311,36 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F6FA),
+      backgroundColor: const Color(0xFFF6F8FA),
       appBar: AppBar(
-        backgroundColor: const Color(0xFFF5F6FA),
-        title: const Row(
-          children: [
-            Icon(Icons.graphic_eq_rounded, color: Color(0xFF5B56D6)),
-            SizedBox(width: 10),
-            Text('SpeakUp'),
-          ],
+        backgroundColor: const Color(0xFFF6F8FA),
+        title: const SpeakUpBrand(),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(24),
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(
+              widget.plan == null ? 'You lead' : 'AI-led',
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+          ),
         ),
         actions: [
+          if (_lastAudio != null)
+            IconButton(
+              tooltip: 'Replay',
+              onPressed: _isBusy || _isRecording
+                  ? null
+                  : () async {
+                      try {
+                        await _playReply(_lastAudio!);
+                      } catch (e) {
+                        _showError(e);
+                      }
+                    },
+              icon: const Icon(Icons.replay),
+            ),
           IconButton(
             tooltip: 'View sessions',
             onPressed: _isBusy ? null : _showSessionHistory,
@@ -253,165 +348,179 @@ class _PracticeScreenState extends State<PracticeScreen> {
           ),
         ],
       ),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Your English, your pace.',
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Practice speaking in a friendly, judgment-free space.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: Colors.black54,
-                ),
-              ),
-              const SizedBox(height: 18),
-              Text(
-                'CHOOSE A SCENARIO',
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: Colors.black54,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.8,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: scenarios.keys.map((scenario) {
-                  final selected = scenario == _selectedScenario;
-                  return ChoiceChip(
-                    label: Text(_scenarioLabel(scenario)),
-                    selected: selected,
-                    onSelected: _isRecording || _isBusy
-                        ? null
-                        : (_) => setState(() {
-                            _selectedScenario = scenario;
-                          }),
-                    selectedColor: const Color(0xFFE7E6FF),
-                    labelStyle: TextStyle(
-                      color: selected
-                          ? const Color(0xFF4540B8)
-                          : Colors.black87,
-                      fontWeight: selected
-                          ? FontWeight.w600
-                          : FontWeight.normal,
-                    ),
-                    side: BorderSide(
-                      color: selected
-                          ? const Color(0xFF7772E8)
-                          : const Color(0xFFE1E3EB),
-                    ),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 12),
-              Row(
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 820),
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _FluencyBadge(
-                    icon: Icons.speed_rounded,
-                    label: 'WPM',
-                    value: _lastFluency == null
-                        ? '—'
-                        : _lastFluency!.wpm.toStringAsFixed(0),
+                  if (widget.plan != null || _lastFluency != null)
+                    Text(_scenarioLabel(_selectedScenario))
+                  else
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        spacing: 8,
+
+                        children: scenarios.keys.map((scenario) {
+                          final selected = scenario == _selectedScenario;
+                          return ChoiceChip(
+                            label: Text(_scenarioLabel(scenario)),
+                            selected: selected,
+                            onSelected: _isRecording || _isBusy
+                                ? null
+                                : (_) => setState(() {
+                                    _selectedScenario = scenario;
+                                  }),
+                            selectedColor: const Color(0xFFC8D9E6),
+                            labelStyle: TextStyle(
+                              color: selected
+                                  ? const Color(0xFF2F4156)
+                                  : Colors.black87,
+                              fontWeight: selected
+                                  ? FontWeight.w600
+                                  : FontWeight.normal,
+                            ),
+                            side: BorderSide(
+                              color: selected
+                                  ? const Color(0xFF567C8D)
+                                  : const Color(0xFFE1E3EB),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      _FluencyBadge(
+                        icon: Icons.speed_rounded,
+                        label: 'WPM',
+                        value: _lastFluency == null
+                            ? '—'
+                            : _lastFluency!.wpm.toStringAsFixed(0),
+                      ),
+                      const SizedBox(width: 10),
+                      _FluencyBadge(
+                        icon: Icons.forum_outlined,
+                        label: 'Fillers',
+                        value: _lastFluency?.fillerCount.toString() ?? '—',
+                      ),
+                      const SizedBox(width: 10),
+                      _FluencyBadge(
+                        icon: Icons.tune_rounded,
+                        label: 'Pace',
+                        value: _lastFluency?.paceLabel ?? '—',
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 10),
-                  _FluencyBadge(
-                    icon: Icons.forum_outlined,
-                    label: 'Fillers',
-                    value: _lastFluency?.fillerCount.toString() ?? '—',
+                  const SizedBox(height: 14),
+                  Expanded(
+                    child: Container(
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(color: const Color(0xFFE9EAF0)),
+                      ),
+                      child: _needsOpening
+                          ? Center(
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.all(16),
+                                child: Text(
+                                  _openingError ??
+                                      'Preparing your first question…',
+                                ),
+                              ),
+                            )
+                          : ListView.builder(
+                              padding: const EdgeInsets.all(16),
+                              reverse: true,
+                              itemCount: _messages.length,
+                              itemBuilder: (context, index) => _ChatBubble(
+                                message:
+                                    _messages[_messages.length - 1 - index],
+                              ),
+                            ),
+                    ),
                   ),
-                  _FluencyBadge(
-                    icon: Icons.tune_rounded,
-                    label: 'Pace',
-                    value: _lastFluency?.paceLabel ?? '—',
+                  const SizedBox(height: 16),
+                  Center(
+                    child: Column(
+                      children: [
+                        SizedBox(
+                          width: double.infinity,
+                          height: 54,
+                          child: FilledButton.icon(
+                            onPressed: _isBusy
+                                ? null
+                                : _needsOpening
+                                ? _open
+                                : _toggleRecording,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: _isRecording
+                                  ? const Color(0xFFCC3D55)
+                                  : const Color(0xFF2F4156),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                            ),
+                            icon: _isBusy
+                                ? const SizedBox(
+                                    width: 19,
+                                    height: 19,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : Icon(
+                                    _isRecording
+                                        ? Icons.stop_rounded
+                                        : Icons.mic_rounded,
+                                  ),
+                            label: Text(
+                              _isBusy
+                                  ? 'Preparing your reply…'
+                                  : _isRecording
+                                  ? 'Stop & send'
+                                  : _needsOpening
+                                  ? 'Retry opening'
+                                  : 'Tap to speak',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton(
+                            onPressed:
+                                _isBusy ||
+                                    _isRecording ||
+                                    (widget.plan != null &&
+                                        _lastFluency == null)
+                                ? null
+                                : _endSession,
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              foregroundColor: const Color(0xFF2F4156),
+                              side: const BorderSide(color: Color(0xFFC8D9E6)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                            ),
+                            child: const Text('End Session & View Scorecard'),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
-              Expanded(
-                child: Container(
-                  width: double.infinity,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(color: const Color(0xFFE9EAF0)),
-                  ),
-                  child: ListView.builder(
-                    padding: const EdgeInsets.all(16),
-                    itemCount: _messages.length,
-                    itemBuilder: (context, index) =>
-                        _ChatBubble(message: _messages[index]),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Center(
-                child: Column(
-                  children: [
-                    SizedBox(
-                      width: double.infinity,
-                      height: 54,
-                      child: FilledButton.icon(
-                        onPressed: _isBusy ? null : _toggleRecording,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: _isRecording
-                              ? const Color(0xFFCC3D55)
-                              : const Color(0xFF5B56D6),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                        ),
-                        icon: _isBusy
-                            ? const SizedBox(
-                                width: 19,
-                                height: 19,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : Icon(
-                                _isRecording
-                                    ? Icons.stop_rounded
-                                    : Icons.mic_rounded,
-                              ),
-                        label: Text(
-                          _isBusy
-                              ? 'Preparing your reply…'
-                              : _isRecording
-                              ? 'Stop & send'
-                              : 'Tap to speak',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton(
-                        onPressed: _isBusy || _isRecording ? null : _endSession,
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          foregroundColor: const Color(0xFF4540B8),
-                          side: const BorderSide(color: Color(0xFFD8D6FA)),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                        ),
-                        child: const Text('End Session & View Scorecard'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -431,29 +540,39 @@ class _PracticeScreenState extends State<PracticeScreen> {
         context: context,
         showDragHandle: true,
         builder: (context) => SafeArea(
-          child: sessions.isEmpty
-              ? const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text('Your completed sessions will show up here.'),
-                )
-              : ListView(
-                  shrinkWrap: true,
-                  children: sessions
-                      .map(
-                        (session) => ListTile(
-                          leading: const CircleAvatar(
-                            child: Icon(Icons.mic_none_rounded),
-                          ),
-                          title: Text(_scenarioLabel(session.scenario)),
-                          subtitle: Text(
-                            '${session.turnCount} turns · '
-                            '${session.averageWpm.toStringAsFixed(0)} WPM',
-                          ),
-                          trailing: Text('${session.fluencyScore}/100'),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SpeakUpBrand(),
+              Flexible(
+                child: sessions.isEmpty
+                    ? const Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'Your completed sessions will show up here.',
                         ),
                       )
-                      .toList(),
-                ),
+                    : ListView(
+                        shrinkWrap: true,
+                        children: sessions
+                            .map(
+                              (session) => ListTile(
+                                leading: const CircleAvatar(
+                                  child: Icon(Icons.mic_none_rounded),
+                                ),
+                                title: Text(_scenarioLabel(session.scenario)),
+                                subtitle: Text(
+                                  '${session.turnCount} turns · '
+                                  '${session.averageWpm.toStringAsFixed(0)} WPM',
+                                ),
+                                trailing: Text('${session.fluencyScore}/100'),
+                              ),
+                            )
+                            .toList(),
+                      ),
+              ),
+            ],
+          ),
         ),
       );
     } catch (error) {
@@ -487,7 +606,7 @@ class _ChatBubble extends StatelessWidget {
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
         decoration: BoxDecoration(
-          color: assistant ? const Color(0xFFF0F0FA) : const Color(0xFFE9F5F0),
+          color: assistant ? const Color(0xFFF5EFEB) : const Color(0xFFC8D9E6),
           borderRadius: BorderRadius.circular(16),
         ),
         child: Column(
@@ -526,7 +645,7 @@ class _FluencyBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(14),
@@ -534,7 +653,7 @@ class _FluencyBadge extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Icon(icon, size: 18, color: const Color(0xFF5B56D6)),
+            Icon(icon, size: 18, color: const Color(0xFF2F4156)),
             const SizedBox(width: 7),
             Expanded(
               child: Column(
@@ -575,6 +694,7 @@ class _SessionScorecard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            const SpeakUpBrand(),
             Text(
               'Your session scorecard',
               style: Theme.of(context).textTheme.headlineSmall
@@ -586,12 +706,12 @@ class _SessionScorecard extends StatelessWidget {
                 children: [
                   CircleAvatar(
                     radius: 48,
-                    backgroundColor: const Color(0xFFE9E8FF),
+                    backgroundColor: const Color(0xFFC8D9E6),
                     child: Text(
                       '${summary.fluencyScore}',
                       style: Theme.of(context).textTheme.headlineMedium
                           ?.copyWith(
-                            color: const Color(0xFF4540B8),
+                            color: const Color(0xFF2F4156),
                             fontWeight: FontWeight.w800,
                           ),
                     ),
@@ -621,9 +741,24 @@ class _SessionScorecard extends StatelessWidget {
                   label: 'Long pauses',
                   value: '${summary.totalLongPauses}',
                 ),
-                _SummaryChip(label: 'Turns', value: '${summary.turnCount}'),
+                if (summary.words > 0)
+                  _SummaryChip(
+                    label: 'Fillers per 100 words',
+                    value: summary.rate.toStringAsFixed(1),
+                  ),
               ],
             ),
+            if (summary.words > 0) ...[
+              const SizedBox(height: 16),
+              const Text(
+                'Score starts at 100. Pace outside 100–155 WPM costs up to 30 points. Per 100 words, fillers cost up to 40, pauses over 1.5s up to 20 and possible restarts up to 10.',
+              ),
+              for (final line in summary.examples)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(line),
+                ),
+            ],
             const SizedBox(height: 24),
             Text(
               'Grammar & phrasing upgrades',
@@ -679,7 +814,7 @@ class _SessionScorecard extends StatelessWidget {
                     const Icon(
                       Icons.auto_awesome_rounded,
                       size: 19,
-                      color: Color(0xFF5B56D6),
+                      color: Color(0xFF2F4156),
                     ),
                     const SizedBox(width: 10),
                     Expanded(child: Text(tip)),
@@ -705,7 +840,7 @@ class _SummaryChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
-        color: const Color(0xFFF4F4FA),
+        color: const Color(0xFFF5EFEB),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
@@ -735,7 +870,7 @@ class _InfoCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFFF7F7FB),
+        color: const Color(0xFFF6F8FA),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: const Color(0xFFE9EAF0)),
       ),

@@ -16,7 +16,8 @@ from app.services.fluency import compute_fluency_score
 
 def test_compute_fluency_score_penalizes_pace_fillers_and_pauses() -> None:
     assert compute_fluency_score(125, 0, 0, 100) == 100
-    assert compute_fluency_score(50, 20, 2, 100) == 40
+    assert compute_fluency_score(50, 20, 2, 100) == 48
+    assert compute_fluency_score(50, 40, 4, 200) == 48
     assert compute_fluency_score(125, 0, 0, 0) == 0
 
 

@@ -1,19 +1,6 @@
-import re
-from collections import Counter
-
 from app.schemas.turn import FluencyMetrics, LongPause, WordTiming
+from app.services.disfluency import fillers
 
-FILLER_WORDS = {
-    "um",
-    "uh",
-    "ah",
-    "uhh",
-    "umm",
-    "actually",
-    "basically",
-    "like",
-}
-WORD_PATTERN = re.compile(r"\b[\w']+\b")
 LONG_PAUSE_THRESHOLD_SECONDS = 1.5
 
 
@@ -22,6 +9,7 @@ def compute_fluency_score(
     total_filler_words: int,
     total_long_pauses: int,
     total_words: int,
+    repetitions: int = 0,
 ) -> int:
     if total_words <= 0:
         return 0
@@ -32,28 +20,19 @@ def compute_fluency_score(
     elif average_wpm > 155:
         pace_penalty = min(30.0, (average_wpm - 155) * 0.6)
 
-    filler_ratio = total_filler_words / total_words if total_words > 0 else 0
+    filler_ratio = total_filler_words / total_words
     filler_penalty = min(40.0, max(0.0, filler_ratio * 100))
-    pause_penalty = min(30.0, max(0, total_long_pauses) * 5.0)
-    return max(0, min(100, round(100 - pace_penalty - filler_penalty - pause_penalty)))
+    pause_penalty = min(20.0, total_long_pauses * 100 / total_words)
+    repeat_penalty = min(10.0, repetitions * 100 / total_words)
+    penalties = pace_penalty + filler_penalty + pause_penalty + repeat_penalty
+    return max(0, min(100, round(100 - penalties)))
 
 
 def analyze_fluency(
     transcript: str,
     word_timings: list[WordTiming],
 ) -> FluencyMetrics:
-    filler_counts: Counter[str] = Counter()
-    tokens = [match.group(0).lower() for match in WORD_PATTERN.finditer(transcript)]
-    index = 0
-    while index < len(tokens):
-        if tokens[index] == "you" and index + 1 < len(tokens) and tokens[index + 1] == "know":
-            filler_counts["you know"] += 1
-            index += 2
-            continue
-        if tokens[index] in FILLER_WORDS:
-            filler_counts[tokens[index]] += 1
-        index += 1
-
+    filler_counts = fillers(transcript)
     wpm = 0.0
     if word_timings:
         spoken_span = word_timings[-1].end - word_timings[0].start
