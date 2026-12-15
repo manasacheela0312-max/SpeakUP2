@@ -3,24 +3,35 @@ import 'dart:convert';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import '../services/speakup_api.dart';
+import '../models/account.dart';
+import '../services/account_store.dart';
 
 class PracticeScreen extends StatefulWidget {
-  const PracticeScreen({super.key, this.api, this.idToken});
+  const PracticeScreen({
+    super.key,
+    this.api,
+    this.idToken,
+    this.account,
+    this.initialScenario = "casual_chat",
+  });
 
   final SpeakUpApi? api;
   final String? idToken;
+  final AccountStore? account;
+  final String initialScenario;
 
   @override
   State<PracticeScreen> createState() => _PracticeScreenState();
 }
 
 class _PracticeScreenState extends State<PracticeScreen> {
-  static const _scenarios = ['casual_chat', 'hr_screening', 'college_viva'];
+  final _timer = Stopwatch();
+  Duration _speaking = Duration.zero;
 
   late final SpeakUpApi _api = widget.api ?? SpeakUpApi();
   late final String _sessionId =
@@ -34,7 +45,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   AudioRecorder? _recorder;
   AudioPlayer? _audioPlayer;
-  String _selectedScenario = _scenarios.first;
+  late String _selectedScenario = widget.initialScenario;
   String? _recordingPath;
   TurnFluency? _lastFluency;
   bool _isRecording = false;
@@ -93,6 +104,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
         return;
       }
       setState(() {
+        _timer
+          ..reset()
+          ..start();
         _recordingPath = path;
         _isRecording = true;
       });
@@ -113,6 +127,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
     });
 
     try {
+      _timer.stop();
       final recordedPath = await recorder.stop() ?? _recordingPath;
       if (recordedPath == null) {
         throw StateError('No audio recording was created.');
@@ -130,6 +145,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
         _messages
           ..add(_ChatMessage(isAssistant: false, text: turn.userTranscript))
           ..add(_ChatMessage(isAssistant: true, text: turn.aiReplyText));
+        _speaking += _timer.elapsed;
         _lastFluency = turn.fluency;
       });
       try {
@@ -168,6 +184,26 @@ class _PracticeScreenState extends State<PracticeScreen> {
       if (!mounted) {
         return;
       }
+      if (widget.account != null && summary.turnCount > 0) {
+        try {
+          await widget.account!.record(
+            PracticeRecord.completed(
+              _sessionId,
+              _selectedScenario,
+              _speaking,
+              summary,
+            ),
+          );
+        } catch (_) {
+          _showError(
+            'Could not save your progress. Open the scorecard again to retry.',
+          );
+        }
+        if (!mounted) return;
+      }
+      setState(() {
+        _isBusy = false;
+      });
       await showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
@@ -249,7 +285,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
               Wrap(
                 spacing: 8,
                 runSpacing: 4,
-                children: _scenarios.map((scenario) {
+                children: scenarios.keys.map((scenario) {
                   final selected = scenario == _selectedScenario;
                   return ChoiceChip(
                     label: Text(_scenarioLabel(scenario)),
@@ -293,10 +329,10 @@ class _PracticeScreenState extends State<PracticeScreen> {
                     value: _lastFluency?.fillerCount.toString() ?? '—',
                   ),
                   _FluencyBadge(
-  icon: Icons.tune_rounded,
-  label: 'Pace',
-  value: _lastFluency?.paceLabel ?? '—',
-),
+                    icon: Icons.tune_rounded,
+                    label: 'Pace',
+                    value: _lastFluency?.paceLabel ?? '—',
+                  ),
                 ],
               ),
               const SizedBox(height: 14),
@@ -384,7 +420,10 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   Future<void> _showSessionHistory() async {
     try {
-      final sessions = await _api.getSessions(idToken: widget.idToken);
+      final account = widget.account;
+      final sessions = account == null
+          ? await _api.getSessions(idToken: widget.idToken)
+          : (await account.history()).map((record) => record.item).toList();
       if (!mounted) {
         return;
       }
@@ -422,12 +461,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
     }
   }
 
-  String _scenarioLabel(String scenario) => switch (scenario) {
-    'casual_chat' => 'Casual chat',
-    'hr_screening' => 'HR screening',
-    'college_viva' => 'College viva',
-    _ => scenario.replaceAll('_', ' '),
-  };
+  String _scenarioLabel(String scenario) =>
+      scenarios[scenario] ?? scenario.replaceAll('_', ' ');
 }
 
 class _ChatMessage {
