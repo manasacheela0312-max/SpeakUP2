@@ -1,15 +1,14 @@
 import logging
-from collections import Counter
 
 from pymongo.errors import PyMongoError
 
 from app import db
 from app.schemas.session_summary import SessionSummaryResponse
-from app.services.disfluency import session_patterns
 from app.services.errors import TurnProcessingError
 from app.services.fluency import compute_fluency_score
 from app.services.grammar_coach import coach_session_transcripts
 from app.services.quota import consume_turn_quota
+from app.services.speech_evaluation import evaluation_graph
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +52,8 @@ async def summarize_session(
                 "turn_count": {"$sum": 1},
                 "analysis": {"$push": {"$ifNull": ["$patterns", "$content"]}},
                 "transcripts": {"$push": "$content"},
+                "scenario": {"$last": "$scenario"},
+                "pauses": {"$push": {"$ifNull": ["$fluency.long_pauses", []]}},
                 "fillers": {"$push": "$fluency.filler_words"},
             }
         },
@@ -81,12 +82,12 @@ async def summarize_session(
     cached = totals.get("scorecard")
     if cached and cached.get("turn_count") == summary["turn_count"]:
         return SessionSummaryResponse.model_validate(cached)
-    repetitions, openings = session_patterns(totals.get("analysis", totals["transcripts"]))
-    counts = Counter()
-    for group in totals.get("fillers", []):
-        counts.update(group or {})
     await consume_turn_quota(user_id)
-    coach_result = await coach_session_transcripts(totals.get("transcripts", []))
+    evaluation = await evaluation_graph.ainvoke(
+        {"totals": totals, "summary": summary}, context=coach_session_transcripts
+    )
+    delivery = evaluation["delivery"]
+    coach_result = evaluation["review"].feedback
 
     result = SessionSummaryResponse(
         session_id=session_id,
@@ -96,16 +97,16 @@ async def summarize_session(
             summary["total_filler_words"],
             summary["total_long_pauses"],
             summary["total_words"],
-            sum(repetitions.values()),
+            sum(delivery.repetitions.values()),
         ),
         total_filler_words=summary["total_filler_words"],
         total_long_pauses=summary["total_long_pauses"],
         turn_count=summary["turn_count"],
         total_words=summary["total_words"],
         filler_rate=round(100 * summary["total_filler_words"] / summary["total_words"], 2),
-        filler_words=dict(counts),
-        repetitions=repetitions,
-        openings=openings,
+        filler_words=delivery.fillers,
+        repetitions=delivery.repetitions,
+        openings=delivery.openings,
         grammar_upgrades=coach_result.grammar_upgrades,
         coaching_tips=coach_result.coaching_tips,
     )

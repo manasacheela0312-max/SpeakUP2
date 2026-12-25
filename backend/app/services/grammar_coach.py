@@ -5,6 +5,7 @@ import httpx
 from pydantic import ValidationError
 
 from app.config import get_settings
+from app.prompts.evaluation import SESSION_REVIEW
 from app.schemas.grammar_coach import GrammarCoachResult
 from app.services.errors import TurnProcessingError
 
@@ -14,7 +15,7 @@ GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 
 async def coach_session_transcripts(
-    transcripts: list[str],
+    transcripts: list[str], *, scenario: str | None = None,
 ) -> GrammarCoachResult:
     settings = get_settings()
     groq_api_key = (settings.groq_api_key or "").strip()
@@ -24,18 +25,8 @@ async def coach_session_transcripts(
             status_code=503,
         )
 
-    prompt = (
-        "Review every transcript below and return JSON with exactly these keys: "
-        "'grammar_upgrades' and 'coaching_tips'. Include at most 3 high-value "
-        "upgrades, each with 'original', 'improved', and a concise 'reason'. "
-        "Focus on useful grammar and natural phrasing such as tense consistency, "
-        "articles, and prepositions. Tailor explanations respectfully for Indian "
-        "English speakers; do not mark valid Indian English as incorrect or "
-        "overcorrect. If all sentences are already natural, return an empty "
-        "grammar_upgrades array. Include exactly 2 concise, personalized, "
-        "encouraging coaching tips. Do not invent examples that are not in the "
-        "transcripts.\n"
-        f"Transcripts: {json.dumps(transcripts, ensure_ascii=False)}"
+    prompt = json.dumps(
+        {"scenario": scenario, "transcripts": transcripts}, ensure_ascii=False
     )
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
@@ -49,7 +40,7 @@ async def coach_session_transcripts(
                             "role": "system",
                             "content": (
                                 "You are a supportive Indian-English clarity coach. "
-                                "Return only valid JSON."
+                                + SESSION_REVIEW
                             ),
                         },
                         {"role": "user", "content": prompt},
