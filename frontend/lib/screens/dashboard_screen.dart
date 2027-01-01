@@ -8,6 +8,8 @@ import '../services/account_store.dart';
 import '../services/auth_service.dart';
 import 'practice_screen.dart';
 import 'pronunciation_screen.dart';
+import 'reading_practice_screen.dart';
+import 'scenario_practice_screen.dart';
 import '../widgets/brand.dart';
 import 'profile_screen.dart';
 
@@ -99,6 +101,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   static const icons = [
     Icons.space_dashboard_outlined,
     Icons.mic_none_rounded,
+    Icons.image_search_outlined,
+    Icons.menu_book_outlined,
     Icons.volume_up_outlined,
     Icons.insights_rounded,
     Icons.person_outline,
@@ -114,8 +118,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Future<void> select(int i) async {
           final previous = tab;
           setState(() => tab = i);
-          if (previous == 2 && i != 2) refresh();
-          if (i == 4) {
+          if (previous == 4 && i != 4) refresh();
+          if (i == 6) {
             await edit(profile);
             if (mounted) setState(() => tab = previous);
           }
@@ -375,9 +379,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                 ]),
               ],
-              if (tab == 2)
+              if (tab == 2) ScenarioPracticeScreen(account: account),
+              if (tab == 3)
+                ReadingPracticeScreen(
+                  account: account,
+                  initialSpeed: profile.readingSpeed,
+                ),
+              if (tab == 4)
                 PronunciationScreen(account: account, history: words),
-              if (tab == 3) ...[
+              if (tab == 5) ...[
+                _statsCards(progress),
+                _goalProgress(progress, profile.dailyMinutes),
+                _modeBreakdown(progress),
+                _trends(progress),
                 weeklyPanel,
                 _panel('Speaking trends', [
                   Text('${progress.xp} XP · ${progress.streak} day streak'),
@@ -414,9 +428,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   if (pending.isNotEmpty)
                     Text('For review: ${pending.join(", ")}'),
                   TextButton(
-                    onPressed: () => setState(() => tab = 2),
+                    onPressed: () => setState(() => tab = 4),
                     child: const Text('Practise a word'),
                   ),
+                ]),
+                _panel('Recent activity', [
+                  if (records.isEmpty)
+                    const Text('Your completed sessions will show up here.'),
+                  for (final record in records.take(5))
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        record.mode == 'reading'
+                            ? Icons.menu_book_outlined
+                            : record.mode == 'scenario'
+                            ? Icons.image_search_outlined
+                            : Icons.mic_none_rounded,
+                      ),
+                      title: Text(
+                        record.mode == 'reading'
+                            ? 'Reading practice'
+                            : record.mode == 'scenario'
+                            ? record.item.scenario.replaceAll('_', ' ')
+                            : scenarios[record.item.scenario] ??
+                                  record.item.scenario,
+                      ),
+                      subtitle: Text(
+                        '${record.item.averageWpm.round()} WPM · '
+                        '${record.item.lastActiveAt.toLocal().toString().split(".").first}',
+                      ),
+                      trailing: Text('${record.item.fluencyScore}/100'),
+                      onTap: () => _showRecordCard(record),
+                    ),
                 ]),
                 _panel('Session history', [
                   Text('${_time(progress.total)} spoken overall'),
@@ -424,8 +467,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     const Text('Your completed sessions will show up here.'),
                   for (final r in records)
                     ExpansionTile(
+                      leading: CircleAvatar(
+                        backgroundColor: r.mode == 'reading' ? sky : beige,
+                        child: Icon(
+                          r.mode == 'reading'
+                              ? Icons.menu_book_outlined
+                              : r.mode == 'scenario'
+                              ? Icons.image_search_outlined
+                              : Icons.mic_none_rounded,
+                        ),
+                      ),
                       title: Text(
-                        scenarios[r.item.scenario] ?? r.item.scenario,
+                        r.mode == 'reading'
+                            ? 'Reading practice'
+                            : r.mode == 'scenario'
+                            ? r.item.scenario.replaceAll('_', ' ')
+                            : scenarios[r.item.scenario] ?? r.item.scenario,
                       ),
                       subtitle: Text(
                         '${r.item.lastActiveAt.toLocal().toString().split(".").first} · ${r.item.averageWpm.round()} WPM',
@@ -450,6 +507,198 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
     );
   }
+
+  Widget _statsCards(Progress progress) {
+    final totalMinutes = progress.total.inMinutes;
+    final accuracy = progress.score;
+    final items = [
+      (
+        '${progress.streak}',
+        'day streak',
+        Icons.local_fire_department_outlined,
+      ),
+      ('$totalMinutes', 'practice min', Icons.timer_outlined),
+      ('${progress.averageWpm.round()}', 'average WPM', Icons.speed_rounded),
+      (
+        accuracy == null ? '—' : '$accuracy%',
+        'average score',
+        Icons.insights_outlined,
+      ),
+    ];
+    return LayoutBuilder(
+      builder: (context, box) {
+        final columns = box.maxWidth >= 680 ? 4 : 2;
+        final width = (box.maxWidth - 12 * (columns - 1)) / columns;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            for (final item in items)
+              SizedBox(
+                width: width,
+                child: _panel(item.$2, [
+                  Row(
+                    children: [
+                      Icon(item.$3, color: teal),
+                      const SizedBox(width: 8),
+                      Text(
+                        item.$1,
+                        style: Theme.of(context).textTheme.headlineSmall
+                            ?.copyWith(fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                ]),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _showRecordCard(
+    PracticeRecord record,
+  ) => showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (context) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 12,
+          children: [
+            Text(
+              record.mode == 'reading'
+                  ? 'Reading scorecard'
+                  : 'Practice scorecard',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            Text(
+              '${record.item.fluencyScore}/100 · '
+              '${record.item.averageWpm.round()} WPM',
+            ),
+            if (record.mode == 'reading')
+              Text(
+                '${(record.metrics['accuracy_percent'] as num?)?.round() ?? 0}% reading accuracy',
+              ),
+            for (final tip in record.tips) Text(tip),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _goalProgress(Progress progress, int dailyGoal) {
+    final fraction = dailyGoal == 0
+        ? 0.0
+        : (progress.dailyDuration.inSeconds / (dailyGoal * 60))
+              .clamp(0, 1)
+              .toDouble();
+    return _panel('Today’s goal', [
+      Row(
+        children: [
+          SizedBox(
+            width: 84,
+            height: 84,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                CircularProgressIndicator(
+                  value: fraction,
+                  strokeWidth: 9,
+                  color: teal,
+                  backgroundColor: sky,
+                ),
+                Text('${(fraction * 100).round()}%'),
+              ],
+            ),
+          ),
+          const SizedBox(width: 18),
+          Expanded(
+            child: Text(
+              '${_time(progress.dailyDuration)} of $dailyGoal minutes today',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
+        ],
+      ),
+    ]);
+  }
+
+  Widget _modeBreakdown(Progress progress) {
+    const modes = {
+      'conversation': ('Casual / AI Chat', Icons.forum_outlined, teal),
+      'scenario': ('Scenarios / Pictures', Icons.image_search_outlined, navy),
+      'reading': ('Reading Practice', Icons.menu_book_outlined, sky),
+    };
+    final total = modes.keys.fold<int>(
+      0,
+      (sum, mode) => sum + (progress.modeSessions[mode] ?? 0),
+    );
+    return _panel('Practice breakdown', [
+      if (total == 0)
+        const Text('Complete a practice session to see your mode breakdown.')
+      else
+        Row(
+          children: [
+            SizedBox(
+              width: 128,
+              height: 128,
+              child: CustomPaint(
+                painter: _DonutPainter([
+                  for (final mode in modes.keys)
+                    progress.modeSessions[mode] ?? 0,
+                ]),
+                child: Center(
+                  child: Text('$total\nsessions', textAlign: TextAlign.center),
+                ),
+              ),
+            ),
+            const SizedBox(width: 18),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final entry in modes.entries)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Row(
+                        children: [
+                          Icon(entry.value.$2, size: 18, color: entry.value.$3),
+                          const SizedBox(width: 8),
+                          Expanded(child: Text(entry.value.$1)),
+                          Text('${progress.modeSessions[entry.key] ?? 0}'),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+    ]);
+  }
+
+  Widget _trends(Progress progress) => _panel('Last 7 days', [
+    const Text('Speaking pace (WPM)'),
+    SizedBox(height: 110, child: _TrendBars(progress.trendWpm, color: teal)),
+    const Text('Filler words per day'),
+    SizedBox(
+      height: 75,
+      child: _TrendBars([
+        for (final value in progress.fillerTrend) value.toDouble(),
+      ], color: const Color(0xFFB97456)),
+    ),
+    const Text('Reading accuracy'),
+    SizedBox(
+      height: 75,
+      child: _TrendBars(progress.readingAccuracyTrend, color: navy),
+    ),
+    if (progress.records.isEmpty)
+      const Text('Your practice trends will appear after your first session.'),
+  ]);
 
   Widget _panel(String label, List<Widget> children) => Container(
     padding: const EdgeInsets.all(18),
@@ -529,6 +778,88 @@ class _WeekChart extends StatelessWidget {
                     ][(today + i) % 7],
                   ),
                 ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _DonutPainter extends CustomPainter {
+  const _DonutPainter(this.values);
+  final List<int> values;
+  static const colors = [teal, navy, sky];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final total = values.fold<int>(0, (sum, value) => sum + value);
+    final bounds = Rect.fromCircle(
+      center: size.center(Offset.zero),
+      radius: size.shortestSide / 2 - 12,
+    );
+    final brush = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 20;
+    if (total == 0) {
+      canvas.drawArc(
+        bounds,
+        0,
+        2 * pi,
+        false,
+        brush..color = const Color(0xFFE2E9EF),
+      );
+      return;
+    }
+    var start = -pi / 2;
+    for (var index = 0; index < values.length; index++) {
+      final sweep = 2 * pi * values[index] / total;
+      canvas.drawArc(
+        bounds,
+        start,
+        sweep,
+        false,
+        brush..color = colors[index % colors.length],
+      );
+      start += sweep;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DonutPainter oldDelegate) =>
+      oldDelegate.values.toString() != values.toString();
+}
+
+class _TrendBars extends StatelessWidget {
+  const _TrendBars(this.values, {required this.color});
+  final List<double> values;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final peak = values.fold<double>(
+      1,
+      (current, value) => value > current ? value : current,
+    );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        for (final value in values)
+          Expanded(
+            child: Tooltip(
+              message: value.toStringAsFixed(0),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Container(
+                    height: value == 0 ? 3 : 8 + 68 * value / peak,
+                    decoration: BoxDecoration(
+                      color: value == 0 ? const Color(0xFFE2E9EF) : color,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),

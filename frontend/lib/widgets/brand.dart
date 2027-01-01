@@ -8,6 +8,8 @@ const navy = Color(0xFF2F4156),
 enum AppDestination {
   dashboard('Dashboard'),
   practice('Practice'),
+  scenarios('Scenarios'),
+  reading('Reading'),
   pronunciation('Pronunciation'),
   progress('Progress'),
   profile('Profile');

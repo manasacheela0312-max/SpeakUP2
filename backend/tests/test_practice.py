@@ -161,7 +161,11 @@ def test_delete_only_owner(client, monkeypatch):
         async def delete_many(self, query):
             assert query == {"user_id": "owner"}
 
-    monkeypatch.setattr(partner_agent.db, "mongo_database", {"conversation_messages": Messages()})
+    class Collections:
+        def __getitem__(self, _name):
+            return Messages()
+
+    monkeypatch.setattr(partner_agent.db, "mongo_database", Collections())
     assert client.delete("/api/v1/user/data").status_code == 204
 
 

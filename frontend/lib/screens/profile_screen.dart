@@ -18,18 +18,47 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   late final stats = _stats();
-  Future<String> _stats() async {
+  Future<Progress> _stats() async {
     final account = AccountStore(widget.profile.id);
     final words = await account.words();
-    final p = Progress(await account.history(), DateTime.now(), words);
-    return '${p.xp} XP · ${p.streak} day streak · ${words.map((e) => e.word).toSet().length} words\n${p.badges.join(" · ")}';
+    return Progress(await account.history(), DateTime.now(), words);
   }
 
   final form = GlobalKey<FormState>();
   late String name = widget.profile.name, scenario = widget.profile.scenario;
   late int minutes = widget.profile.dailyMinutes;
+  late String avatarColor = widget.profile.avatarColor;
+  late String nativeLanguage = widget.profile.nativeLanguage;
+  late double readingSpeed = widget.profile.readingSpeed;
+  late bool audioHints = widget.profile.audioHints;
+  late bool streakEnabled = widget.profile.streakEnabled;
   bool busy = false;
   String? error;
+
+  static const avatarColors = {
+    'navy': navy,
+    'teal': teal,
+    'sky': sky,
+    'beige': beige,
+  };
+  static const languages = [
+    'English',
+    'Hindi',
+    'Telugu',
+    'Tamil',
+    'Kannada',
+    'Other',
+  ];
+
+  String get initials {
+    final parts = name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((part) => part.isNotEmpty);
+    final words = parts.toList();
+    if (words.isEmpty) return '?';
+    return words.take(2).map((part) => part[0].toUpperCase()).join();
+  }
 
   Future<void> clearPractice() async {
     final confirmed = await showDialog<bool>(
@@ -91,6 +120,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
             p.email,
             scenario: scenario,
             dailyMinutes: minutes,
+            avatarColor: avatarColor,
+            nativeLanguage: nativeLanguage,
+            readingSpeed: readingSpeed,
+            audioHints: audioHints,
+            streakEnabled: streakEnabled,
           ),
         );
       }
@@ -135,25 +169,111 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         children: [
                           Text('Edit profile', style: style),
                           Text(widget.profile.email),
-                          FutureBuilder(
+                          FutureBuilder<Progress>(
                             future: stats,
-                            builder: (_, s) => Text(
-                              s.data ??
-                                  (s.hasError
-                                      ? 'Progress unavailable'
-                                      : 'Loading progress…'),
-                            ),
+                            builder: (_, s) {
+                              if (s.hasError) {
+                                return const Text('Progress unavailable');
+                              }
+                              final progress = s.data;
+                              if (progress == null) {
+                                return const LinearProgressIndicator();
+                              }
+                              final fraction =
+                                  (progress.dailyDuration.inSeconds /
+                                          (minutes * 60))
+                                      .clamp(0, 1)
+                                      .toDouble();
+                              return Row(
+                                children: [
+                                  SizedBox(
+                                    width: 76,
+                                    height: 76,
+                                    child: Stack(
+                                      alignment: Alignment.center,
+                                      children: [
+                                        CircularProgressIndicator(
+                                          value: fraction,
+                                          strokeWidth: 4,
+                                          color: teal,
+                                          backgroundColor: sky,
+                                        ),
+                                        CircleAvatar(
+                                          radius: 29,
+                                          backgroundColor:
+                                              avatarColors[avatarColor] ?? sky,
+                                          child: Text(
+                                            initials,
+                                            style: const TextStyle(
+                                              color: navy,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '${progress.xp} XP · ${progress.streak} day streak',
+                                        ),
+                                        Text(
+                                          '${progress.dailyDuration.inMinutes} of $minutes daily minutes',
+                                        ),
+                                        Text(
+                                          '${(fraction * 100).round()}% complete',
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
                           ),
                           TextFormField(
                             initialValue: name,
                             enabled: !busy,
                             validator: validateName,
-                            onChanged: (v) => name = v,
+                            onChanged: (v) => setState(() => name = v),
                             decoration: const InputDecoration(
                               labelText: 'Name',
                             ),
                           ),
                           Text('Learning preferences', style: style),
+                          Text(
+                            'Initials avatar',
+                            style: Theme.of(context).textTheme.labelLarge,
+                          ),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              for (final entry in avatarColors.entries)
+                                ChoiceChip(
+                                  label: CircleAvatar(
+                                    radius: 11,
+                                    backgroundColor: entry.value,
+                                    child: Text(
+                                      initials,
+                                      style: const TextStyle(
+                                        fontSize: 8,
+                                        color: navy,
+                                      ),
+                                    ),
+                                  ),
+                                  selected: avatarColor == entry.key,
+                                  onSelected: busy
+                                      ? null
+                                      : (_) => setState(
+                                          () => avatarColor = entry.key,
+                                        ),
+                                ),
+                            ],
+                          ),
                           DropdownButtonFormField<String>(
                             initialValue: scenario,
                             isExpanded: true,
@@ -167,7 +287,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   child: Text(s.value),
                                 ),
                             ],
-                            onChanged: busy ? null : (v) => scenario = v!,
+                            onChanged: busy
+                                ? null
+                                : (v) => setState(() => scenario = v!),
                           ),
                           DropdownButtonFormField<int>(
                             initialValue: minutes,
@@ -181,7 +303,68 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   child: Text('$m minutes'),
                                 ),
                             ],
-                            onChanged: busy ? null : (v) => minutes = v!,
+                            onChanged: busy
+                                ? null
+                                : (v) => setState(() => minutes = v!),
+                          ),
+                          DropdownButtonFormField<String>(
+                            initialValue: languages.contains(nativeLanguage)
+                                ? nativeLanguage
+                                : 'Other',
+                            decoration: const InputDecoration(
+                              labelText: 'Native language',
+                            ),
+                            items: [
+                              for (final language in languages)
+                                DropdownMenuItem(
+                                  value: language,
+                                  child: Text(language),
+                                ),
+                            ],
+                            onChanged: busy
+                                ? null
+                                : (value) => setState(
+                                    () => nativeLanguage = value ?? 'English',
+                                  ),
+                          ),
+                          DropdownButtonFormField<double>(
+                            initialValue: readingSpeed,
+                            decoration: const InputDecoration(
+                              labelText: 'Default reading guide speed',
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                value: 0.75,
+                                child: Text('0.75x'),
+                              ),
+                              DropdownMenuItem(value: 1, child: Text('1x')),
+                              DropdownMenuItem(
+                                value: 1.25,
+                                child: Text('1.25x'),
+                              ),
+                              DropdownMenuItem(value: 1.5, child: Text('1.5x')),
+                            ],
+                            onChanged: busy
+                                ? null
+                                : (value) =>
+                                      setState(() => readingSpeed = value ?? 1),
+                          ),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Sound and microphone hints'),
+                            value: audioHints,
+                            onChanged: busy
+                                ? null
+                                : (value) => setState(() => audioHints = value),
+                          ),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Track my practice streak'),
+                            value: streakEnabled,
+                            onChanged: busy
+                                ? null
+                                : (value) =>
+                                      setState(() => streakEnabled = value),
                           ),
                           if (error != null)
                             Text(

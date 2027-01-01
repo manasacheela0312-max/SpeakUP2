@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
+import '../models/practice_modes.dart';
+
 class SpeakUpApiException implements Exception {
   const SpeakUpApiException(this.message, {this.statusCode});
 
@@ -240,10 +242,186 @@ class SpeakUpApi {
       }
       throw SpeakUpApiException(message, statusCode: statusCode);
     }
-
     final decoded = jsonDecode(body);
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('The API returned an invalid object.');
+    }
+    return decoded;
+  }
+
+  Future<dynamic> _getJson(String path, String? token) async {
+    final uri = _uri(path);
+    late final http.Response response;
+    try {
+      response = await _client
+          .get(uri, headers: _headers(token))
+          .timeout(const Duration(seconds: 30));
+    } on http.ClientException {
+      throw SpeakUpApiException(
+        'Cannot connect to $baseUrl. Check the server and your connection, then retry.',
+      );
+    } on TimeoutException {
+      throw SpeakUpApiException('GET $uri timed out. Please retry.');
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      _decodeObjectResponse(
+        response.statusCode,
+        utf8.decode(response.bodyBytes),
+      );
+    }
+    return jsonDecode(utf8.decode(response.bodyBytes));
+  }
+
+  Future<Map<String, dynamic>> _uploadForm({
+    required String path,
+    required Map<String, String> fields,
+    String? filePath,
+    String? idToken,
+  }) async {
+    final request = http.MultipartRequest('POST', _uri(path))
+      ..headers.addAll(_headers(idToken))
+      ..fields.addAll(fields);
+
+    if (filePath != null) {
+      if (kIsWeb) {
+        final blobResponse = await _client.get(Uri.parse(filePath));
+        if (blobResponse.statusCode < 200 || blobResponse.statusCode >= 300) {
+          throw SpeakUpApiException(
+            'Unable to read the recorded audio (status '
+            '${blobResponse.statusCode}).',
+            statusCode: blobResponse.statusCode,
+          );
+        }
+        if (blobResponse.bodyBytes.isEmpty) {
+          throw const SpeakUpApiException('The recorded audio is empty.');
+        }
+        request.files.add(
+          http.MultipartFile.fromBytes(
+            'audio',
+            blobResponse.bodyBytes,
+            filename: 'practice.wav',
+            contentType: MediaType('audio', 'wav'),
+          ),
+        );
+      } else {
+        request.files.add(
+          await http.MultipartFile.fromPath(
+            'audio',
+            filePath,
+            filename: 'practice.wav',
+            contentType: MediaType('audio', 'wav'),
+          ),
+        );
+      }
+    }
+
+    late final http.StreamedResponse streamed;
+    try {
+      streamed = await _client
+          .send(request)
+          .timeout(const Duration(seconds: 120));
+    } on http.ClientException {
+      throw SpeakUpApiException(
+        'Cannot connect to $baseUrl. Check the server and your connection, then retry.',
+      );
+    } on TimeoutException {
+      throw SpeakUpApiException('POST ${request.url} timed out. Please retry.');
+    }
+    final body = await streamed.stream.bytesToString().timeout(
+      const Duration(seconds: 30),
+    );
+    return _decodeObjectResponse(streamed.statusCode, body);
+  }
+
+  Future<List<ScenarioPrompt>> getScenarioPrompts({String? idToken}) async {
+    final decoded = await _getJson('/api/v1/scenarios', idToken);
+    if (decoded is! Map<String, dynamic> || decoded['prompts'] is! List) {
+      throw const FormatException('The API returned invalid scenario prompts.');
+    }
+    return (decoded['prompts'] as List)
+        .map((item) => ScenarioPrompt.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<ScenarioEvaluation> evaluateScenario({
+    required String filePath,
+    required String promptId,
+    String? idToken,
+  }) async {
+    final result = await _uploadForm(
+      path: '/api/v1/scenarios/evaluate',
+      fields: {'prompt_id': promptId},
+      filePath: filePath,
+      idToken: idToken,
+    );
+    return ScenarioEvaluation.fromJson(result);
+  }
+
+  Future<List<ReadingPassage>> getReadingPassages({String? idToken}) async {
+    final decoded = await _getJson('/api/v1/reading/passages', idToken);
+    if (decoded is! Map<String, dynamic> || decoded['passages'] is! List) {
+      throw const FormatException('The API returned invalid reading passages.');
+    }
+    return (decoded['passages'] as List)
+        .map((item) => ReadingPassage.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<ReadingEvaluation> evaluateReading({
+    String? filePath,
+    required String passageId,
+    String? idToken,
+    double? durationSeconds,
+  }) async {
+    final result = await _uploadForm(
+      path: '/api/v1/reading/evaluate',
+      fields: {
+        'passage_id': passageId,
+        if (durationSeconds != null)
+          'duration_seconds': durationSeconds.toString(),
+      },
+      filePath: filePath,
+      idToken: idToken,
+    );
+    return ReadingEvaluation.fromJson(result);
+  }
+
+  Future<ReadingEvaluation> evaluateReadingTranscript({
+    required String passageId,
+    required String transcript,
+    String? idToken,
+    double? durationSeconds,
+  }) async {
+    final result = await _uploadForm(
+      path: '/api/v1/reading/evaluate',
+      fields: {
+        'passage_id': passageId,
+        'transcribed_text': transcript,
+        if (durationSeconds != null)
+          'duration_seconds': durationSeconds.toString(),
+      },
+      idToken: idToken,
+    );
+    return ReadingEvaluation.fromJson(result);
+  }
+
+  Future<Map<String, dynamic>> getProfile({String? idToken}) async {
+    final decoded = await _getJson('/api/v1/profile', idToken);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('The API returned an invalid profile.');
+    }
+    return decoded;
+  }
+
+  Future<Map<String, dynamic>> updateProfile(
+    Map<String, dynamic> profile, {
+    String? idToken,
+  }) async => _post('profile', profile, idToken);
+
+  Future<Map<String, dynamic>> getDashboardStats({String? idToken}) async {
+    final decoded = await _getJson('/api/v1/dashboard/stats', idToken);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('The API returned invalid dashboard stats.');
     }
     return decoded;
   }

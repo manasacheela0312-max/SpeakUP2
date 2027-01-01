@@ -11,3 +11,4 @@ firebase-admin>=6.5,<8.0
 redis>=5.0,<7.0
 mutagen>=1.47,<2.0
 langgraph>=1.0,<2
+tzdata>=2024.1

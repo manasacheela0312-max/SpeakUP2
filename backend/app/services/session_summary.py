@@ -13,6 +13,11 @@ from app.services.speech_evaluation import evaluation_graph
 logger = logging.getLogger(__name__)
 
 MESSAGE_COLLECTION = "conversation_messages"
+PRACTICE_COLLECTIONS = (
+    "conversation_messages",
+    "scenario_attempts",
+    "reading_attempts",
+)
 
 
 async def summarize_session(
@@ -125,6 +130,7 @@ async def delete_practice_data(user_id: str) -> None:
     if db.mongo_database is None:
         raise TurnProcessingError("Conversation storage unavailable.", 503)
     try:
-        await db.mongo_database[MESSAGE_COLLECTION].delete_many({"user_id": user_id})
+        for collection in PRACTICE_COLLECTIONS:
+            await db.mongo_database[collection].delete_many({"user_id": user_id})
     except PyMongoError as exc:
         raise TurnProcessingError("Could not delete practice history.", 503) from exc

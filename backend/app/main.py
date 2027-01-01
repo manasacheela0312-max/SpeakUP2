@@ -4,7 +4,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes.sessions import router as sessions_router
+from app.api.routes.speaking_practice import router as speaking_practice_router
 from app.api.routes.turn import router as turn_router
+from app.api.routes.reading_practice import router as reading_practice_router
+from app.api.routes.profile import router as profile_router
 from app.config import get_settings
 from app.db import check_mongodb, close_mongodb, connect_mongodb
 from app.services.quota import close_redis
@@ -45,6 +48,9 @@ app.add_middleware(
 
 app.include_router(turn_router)
 app.include_router(sessions_router)
+app.include_router(speaking_practice_router)
+app.include_router(reading_practice_router)
+app.include_router(profile_router)
 
 
 @app.get("/api/health")

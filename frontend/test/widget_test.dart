@@ -160,6 +160,11 @@ void main() {
     expect(find.text('Slow down between ideas.'), findsOneWidget);
     await tap(find.byTooltip('Profile'));
     await tester.enterText(find.byType(TextFormField), 'Anusha');
+    await tester.drag(
+      find.byType(SingleChildScrollView).last,
+      const Offset(0, -600),
+    );
+    await tester.pumpAndSettle();
     await tap(find.text('Save changes'));
     expect(find.text('Hi, Anusha!'), findsOneWidget);
     await logout();
