@@ -197,7 +197,7 @@ class SpeakUpApi {
         return 'http://127.0.0.1:8000';
       }
     }
-    return 'https://speakup-t4hy.onrender.com';
+    return 'https://speakup2.onrender.com';
   }
 
   static String _normalizeBaseUrl(String value) {
