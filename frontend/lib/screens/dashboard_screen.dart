@@ -6,6 +6,7 @@ import '../models/account.dart';
 import '../models/learning.dart';
 import '../services/account_store.dart';
 import '../services/auth_service.dart';
+import '../services/speakup_api.dart';
 import 'practice_screen.dart';
 import 'pronunciation_screen.dart';
 import 'reading_practice_screen.dart';
@@ -38,21 +39,112 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
-  late final account = AccountStore(widget.profile.id);
+  late final account = widget.auth is FirebaseAuthService
+      ? (widget.auth as FirebaseAuthService).storeFor(widget.profile.id)
+      : AccountStore(widget.profile.id);
   late Future<(Profile, List<PracticeRecord>, List<WordPractice>)> data =
       _load();
+  late Future<List<SessionHistoryItem>> sessionList = _loadSessions();
   Future<(Profile, List<PracticeRecord>, List<WordPractice>)> _load() async =>
       (await account.profile(), await account.history(), await account.words());
+  Future<List<SessionHistoryItem>> _loadSessions() async {
+    final token = await widget.auth.idToken();
+    if (token == null) {
+      return (await account.history()).map((record) => record.item).toList();
+    }
+    final api = SpeakUpApi();
+    try {
+      return await api.getSessions(idToken: token);
+    } finally {
+      api.close();
+    }
+  }
+
   void refresh() => setState(() {
     data = _load();
+    sessionList = _loadSessions();
   });
 
+  Future<void> _openSession(SessionHistoryItem session) async {
+    final token = await widget.auth.idToken();
+    final api = SpeakUpApi(profileId: token == null ? widget.profile.id : null);
+    try {
+      final detail = await api.getSessionDetail(
+        session.sessionId,
+        idToken: token,
+      );
+      if (!mounted) return;
+      final summary = detail.summary;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(scenarios[detail.scenario] ?? detail.scenario),
+          content: SizedBox(
+            width: 560,
+            height: 540,
+            child: ListView(
+              children: [
+                if (summary != null) ...[
+                  Text(
+                    'Fluency ${summary.fluencyScore}/100 · '
+                    '${summary.averageWpm.toStringAsFixed(0)} WPM',
+                  ),
+                  Text(
+                    '${summary.words} words · ${summary.totalFillerWords} fillers · '
+                    '${summary.totalLongPauses} long pauses',
+                  ),
+                  for (final correction in summary.grammarUpgrades)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        '${correction.original} → ${correction.improved}',
+                      ),
+                      subtitle: Text(correction.reason),
+                    ),
+                  for (final tip in summary.coachingTips)
+                    ListTile(contentPadding: EdgeInsets.zero, title: Text(tip)),
+                  const Divider(),
+                ],
+                const Text(
+                  'Transcript',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                for (final message in detail.messages)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(message.role == 'user' ? 'You' : 'SpeakUp'),
+                    subtitle: Text(message.content),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open session: $error')),
+        );
+      }
+    } finally {
+      api.close();
+    }
+  }
+
   Future<void> practice(String scenario, {Map<String, dynamic>? plan}) async {
-    await Navigator.push(
-      context,
+    final navigator = Navigator.of(context);
+    final token = await widget.auth.idToken();
+    await navigator.push(
       MaterialPageRoute(
         builder: (_) => PracticeScreen(
           plan: plan,
+          idToken: token,
           account: account,
           initialScenario: scenario,
         ),
@@ -118,7 +210,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Future<void> select(int i) async {
           final previous = tab;
           setState(() => tab = i);
-          if (previous == 4 && i != 4) refresh();
+          if (previous >= 2 && previous <= 4 && previous != i) refresh();
           if (i == 6) {
             await edit(profile);
             if (mounted) setState(() => tab = previous);
@@ -246,7 +338,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final records = progress.records;
     final weekly = progress.week.fold(Duration.zero, (sum, d) => sum + d);
     final goal = profile.dailyMinutes * 7;
-    final learning = Learning(records, DateTime.now());
+    final conversations = records
+        .where((r) => r.mode == 'conversation')
+        .toList();
+    final learning = Learning(conversations, DateTime.now());
     final guide = learning.plan;
     final recommended = learning.scenario(profile.scenario);
     final pending = reviewWords(words);
@@ -293,8 +388,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 foregroundColor: navy,
               ),
               onPressed: () => practice(
-                records.firstOrNull?.item.scenario ?? preferred,
-                plan: records.firstOrNull?.focus == null ? null : guide,
+                conversations.firstOrNull?.item.scenario ?? preferred,
+                plan: conversations.firstOrNull?.focus == null ? null : guide,
               ),
               icon: const Icon(Icons.mic_none),
               label: const Text('Continue practicing'),
@@ -386,7 +481,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   initialSpeed: profile.readingSpeed,
                 ),
               if (tab == 4)
-                PronunciationScreen(account: account, history: words),
+                PronunciationScreen(
+                  account: account,
+                  history: words,
+                  getIdToken: widget.auth.idToken,
+                ),
               if (tab == 5) ...[
                 _statsCards(progress),
                 _goalProgress(progress, profile.dailyMinutes),
@@ -463,42 +562,98 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ]),
                 _panel('Session history', [
                   Text('${_time(progress.total)} spoken overall'),
-                  if (records.isEmpty)
-                    const Text('Your completed sessions will show up here.'),
-                  for (final r in records)
-                    ExpansionTile(
-                      leading: CircleAvatar(
-                        backgroundColor: r.mode == 'reading' ? sky : beige,
-                        child: Icon(
-                          r.mode == 'reading'
-                              ? Icons.menu_book_outlined
-                              : r.mode == 'scenario'
-                              ? Icons.image_search_outlined
-                              : Icons.mic_none_rounded,
-                        ),
-                      ),
-                      title: Text(
-                        r.mode == 'reading'
-                            ? 'Reading practice'
-                            : r.mode == 'scenario'
-                            ? r.item.scenario.replaceAll('_', ' ')
-                            : scenarios[r.item.scenario] ?? r.item.scenario,
-                      ),
-                      subtitle: Text(
-                        '${r.item.lastActiveAt.toLocal().toString().split(".").first} · ${r.item.averageWpm.round()} WPM',
-                      ),
-                      trailing: Text('${r.item.fluencyScore}/100'),
-                      children: [
-                        if (r.words > 0)
-                          Text(
-                            '${r.words} words · ${r.rate.toStringAsFixed(1)} fillers per 100 words · ${r.pauses} long pauses',
-                          ),
-                        for (final key in ['fillers', 'repeats'])
-                          for (final e in r.counts(key).entries)
-                            Text('$key · ${e.key} × ${e.value}'),
-                        for (final t in r.tips) ListTile(title: Text(t)),
-                      ],
-                    ),
+                  FutureBuilder<List<SessionHistoryItem>>(
+                    future: sessionList,
+                    builder: (context, sessions) {
+                      final known = records
+                          .map((r) => r.item.sessionId)
+                          .toSet();
+                      final items =
+                          (sessions.data ?? const <SessionHistoryItem>[]).where(
+                            (item) => !known.contains(item.sessionId),
+                          );
+                      return Column(
+                        children: [
+                          if (sessions.connectionState != ConnectionState.done)
+                            const LinearProgressIndicator()
+                          else if (sessions.hasError)
+                            TextButton(
+                              onPressed: () => setState(() {
+                                sessionList = _loadSessions();
+                              }),
+                              child: const Text(
+                                'Session history unavailable. Retry.',
+                              ),
+                            )
+                          else if (items.isEmpty && records.isEmpty)
+                            const Text(
+                              'Your completed sessions will show up here.',
+                            ),
+                          for (final r in records)
+                            ExpansionTile(
+                              leading: CircleAvatar(
+                                backgroundColor: r.mode == 'reading'
+                                    ? sky
+                                    : beige,
+                                child: Icon(
+                                  r.mode == 'reading'
+                                      ? Icons.menu_book_outlined
+                                      : r.mode == 'scenario'
+                                      ? Icons.image_search_outlined
+                                      : Icons.mic_none_rounded,
+                                ),
+                              ),
+                              title: Text(
+                                r.mode == 'reading'
+                                    ? 'Reading practice'
+                                    : r.mode == 'scenario'
+                                    ? r.item.scenario.replaceAll('_', ' ')
+                                    : scenarios[r.item.scenario] ??
+                                          r.item.scenario,
+                              ),
+                              subtitle: Text(
+                                '${r.item.lastActiveAt.toLocal().toString().split(".").first} · ${r.item.averageWpm.round()} WPM',
+                              ),
+                              trailing: Text('${r.item.fluencyScore}/100'),
+                              children: [
+                                if (r.words > 0)
+                                  Text(
+                                    '${r.words} words · ${r.rate.toStringAsFixed(1)} fillers per 100 words · ${r.pauses} long pauses',
+                                  ),
+                                for (final key in ['fillers', 'repeats'])
+                                  for (final e in r.counts(key).entries)
+                                    Text('$key · ${e.key} × ${e.value}'),
+                                for (final t in r.tips)
+                                  ListTile(title: Text(t)),
+                                if (r.mode == 'conversation')
+                                  TextButton(
+                                    onPressed: () => _openSession(r.item),
+                                    child: const Text('View transcript'),
+                                  )
+                                else
+                                  TextButton(
+                                    onPressed: () => _showRecordCard(r),
+                                    child: const Text('View scorecard'),
+                                  ),
+                              ],
+                            ),
+                          for (final item in items)
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(
+                                scenarios[item.scenario] ?? item.scenario,
+                              ),
+                              subtitle: Text(
+                                '${item.lastActiveAt.toLocal().toString().split(".").first} · '
+                                '${item.turnCount} turns · ${item.averageWpm.round()} WPM',
+                              ),
+                              trailing: Text('${item.fluencyScore}/100'),
+                              onTap: () => _openSession(item),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
                 ]),
               ],
             ],

@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from app.config import get_settings
 from app.prompts.evaluation import SESSION_REVIEW
 from app.schemas.grammar_coach import GrammarCoachResult
-from app.services.errors import TurnProcessingError
+from app.services.errors import TurnProcessingError, provider_error, retry_generation
 
 logger = logging.getLogger(__name__)
 
@@ -28,13 +28,19 @@ async def coach_session_transcripts(
     prompt = json.dumps(
         {"scenario": scenario, "transcripts": transcripts}, ensure_ascii=False
     )
+    return await retry_generation(lambda: _request_feedback(
+        prompt, settings.groq_chat_model, groq_api_key
+    ))
+
+
+async def _request_feedback(prompt: str, model: str, groq_api_key: str) -> GrammarCoachResult:
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(
                 GROQ_CHAT_URL,
                 headers={"Authorization": f"Bearer {groq_api_key}"},
                 json={
-                    "model": settings.groq_chat_model,
+                    "model": model,
                     "messages": [
                         {
                             "role": "system",
@@ -60,8 +66,5 @@ async def coach_session_transcripts(
         TypeError,
         ValidationError,
     ) as exc:
-        logger.exception("Groq grammar coaching failed")
-        raise TurnProcessingError(
-            "Grammar coaching failed: check Groq availability and model configuration.",
-            status_code=502,
-        ) from exc
+        logger.warning("Grammar coaching failed (%s)", type(exc).__name__)
+        raise provider_error(exc, "Grammar coaching unavailable. Please retry.") from exc

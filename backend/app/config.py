@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     deepgram_api_key: str | None = None
     redis_url: str | None = None
     dev_bypass_auth: bool = False
+    firebase_project_id: str = "speakup-f3160"
 
     @property
     def cors_origin_list(self) -> list[str]:

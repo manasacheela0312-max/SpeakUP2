@@ -14,7 +14,8 @@ logger = logging.getLogger(__name__)
 
 MESSAGE_COLLECTION = "conversation_messages"
 PRACTICE_COLLECTIONS = (
-    "conversation_messages",
+    MESSAGE_COLLECTION,
+    "conversation_sessions",
     "scenario_attempts",
     "reading_attempts",
 )
@@ -130,7 +131,16 @@ async def delete_practice_data(user_id: str) -> None:
     if db.mongo_database is None:
         raise TurnProcessingError("Conversation storage unavailable.", 503)
     try:
+        users = db.mongo_database["users"]
+        # Invalidate stale clients before clearing data. A failed cleanup is
+        # resumable and must never be acknowledged as a successful deletion.
+        await users.update_one(
+            {"_id": user_id},
+            {"$inc": {"generation": 1, "revision": 1}, "$set": {"clearing": True},
+             "$unset": {"progress": ""}},
+        )
         for collection in PRACTICE_COLLECTIONS:
             await db.mongo_database[collection].delete_many({"user_id": user_id})
+        await users.update_one({"_id": user_id}, {"$unset": {"clearing": ""}})
     except PyMongoError as exc:
         raise TurnProcessingError("Could not delete practice history.", 503) from exc

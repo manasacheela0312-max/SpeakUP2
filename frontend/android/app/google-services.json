@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "1031019378266",
+    "project_id": "speakup-f3160",
+    "storage_bucket": "speakup-f3160.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1031019378266:android:cc3f19a43866041c9eca63",
+        "android_client_info": {
+          "package_name": "com.example.frontend"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1031019378266-vl1frf7k8giloqhl9mgd57j38lnd0i32.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDfv1Wl96cGweXNDnjn-SEnDjCLFDoUmig"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1031019378266-vl1frf7k8giloqhl9mgd57j38lnd0i32.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

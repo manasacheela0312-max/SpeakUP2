@@ -3,7 +3,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-
 ScenarioName = Literal[
     "casual_chat",
     "college_viva",
@@ -16,7 +15,7 @@ ScenarioName = Literal[
 class ProfileSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    display_name: str = Field(default="Learner", min_length=1, max_length=60)
+    display_name: str = Field(default="Learner", min_length=1, max_length=120)
     avatar_color: Literal["navy", "teal", "sky", "beige"] = "sky"
     daily_goal_minutes: Literal[5, 10, 15, 20, 30] = 5
     preferred_scenario: ScenarioName = "casual_chat"

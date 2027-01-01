@@ -1,7 +1,8 @@
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
+from bson import ObjectId
 from pydantic import ValidationError
 from pymongo.errors import PyMongoError
 
@@ -181,7 +182,9 @@ async def evaluate_scenario(
         len(fluency.long_pauses),
         len(word_timings),
     )
+    attempt_id = ObjectId()
     result = ScenarioEvaluationResponse(
+        session_id=f"scenario_{attempt_id}",
         prompt_id=prompt_id,
         transcript=transcript,
         fluency=fluency,
@@ -198,14 +201,18 @@ async def evaluate_scenario(
     try:
         await db.mongo_database[SCENARIO_COLLECTION].insert_one(
             {
+                "_id": attempt_id,
                 "user_id": user_id,
                 "prompt_id": prompt_id,
                 "title": prompt.title,
                 "wpm": fluency.wpm,
                 "filler_count": fluency.filler_count,
                 "score": result.overall_score,
+                "feedback": result.feedback,
+                "total_words": len(transcript.split()),
+                "relevance": result.relevance_score,
                 "duration_seconds": duration,
-                "created_at": datetime.now(timezone.utc),
+                "created_at": datetime.now(UTC),
             }
         )
     except PyMongoError as exc:

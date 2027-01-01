@@ -87,8 +87,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
     });
     final api = SpeakUpApi(profileId: widget.profile.id);
     try {
-      await api.deletePractice();
+      await api.deletePractice(idToken: await widget.auth.idToken());
       await AccountStore(widget.profile.id).clearPractice();
+      if (widget.auth is FirebaseAuthService) {
+        await (widget.auth as FirebaseAuthService)
+            .storeFor(widget.profile.id)
+            .synchronize();
+      }
       if (mounted) Navigator.pop(context, false);
     } catch (_) {
       if (mounted) {
@@ -113,27 +118,30 @@ class _ProfileScreenState extends State<ProfileScreen> {
         await widget.auth.logout();
       } else {
         final p = widget.profile;
-        await AccountStore(p.id).save(
-          Profile(
-            p.id,
-            name.trim(),
-            p.email,
-            scenario: scenario,
-            dailyMinutes: minutes,
-            avatarColor: avatarColor,
-            nativeLanguage: nativeLanguage,
-            readingSpeed: readingSpeed,
-            audioHints: audioHints,
-            streakEnabled: streakEnabled,
-          ),
+        final updated = Profile(
+          p.id,
+          name.trim(),
+          p.email,
+          scenario: scenario,
+          dailyMinutes: minutes,
+          avatarColor: avatarColor,
+          nativeLanguage: nativeLanguage,
+          readingSpeed: readingSpeed,
+          audioHints: audioHints,
+          streakEnabled: streakEnabled,
         );
+        if (widget.auth is FirebaseAuthService) {
+          await (widget.auth as FirebaseAuthService).savePreferences(updated);
+        } else {
+          await AccountStore(p.id).save(updated);
+        }
       }
       if (mounted) Navigator.pop(context, logout);
     } catch (_) {
       if (mounted) {
         setState(() {
           busy = false;
-          error = 'Could not update local storage. Try again.';
+          error = 'Could not update your profile. Try again.';
         });
       }
     }

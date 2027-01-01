@@ -1,5 +1,9 @@
+import 'dart:async';
+
+import 'package:firebase_core/firebase_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'firebase_options.dart';
 import 'models/account.dart';
 import 'screens/account_screen.dart';
 import 'screens/dashboard_screen.dart';
@@ -7,7 +11,11 @@ import 'screens/home_screen.dart';
 import 'services/auth_service.dart';
 import 'widgets/brand.dart';
 
-void main() => runApp(const SpeakUpApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  runApp(SpeakUpApp(auth: FirebaseAuthService()));
+}
 
 class SpeakUpApp extends StatefulWidget {
   const SpeakUpApp({super.key, this.auth = const LocalAuth()});
@@ -17,7 +25,8 @@ class SpeakUpApp extends StatefulWidget {
 }
 
 class _SpeakUpAppState extends State<SpeakUpApp> {
-  late Future<Profile?> session = widget.auth.restore();
+  late Future<Profile?> session;
+  StreamSubscription<Profile?>? authSubscription;
 
   final navigator = GlobalKey<NavigatorState>();
   final messenger = GlobalKey<ScaffoldMessengerState>();
@@ -26,7 +35,18 @@ class _SpeakUpAppState extends State<SpeakUpApp> {
   AppDestination destination = AppDestination.dashboard;
 
   @override
+  void initState() {
+    super.initState();
+    session = widget.auth.restore();
+    authSubscription = widget.auth.profileChanges.listen(
+      (profile) => updateSession(Future.value(profile)),
+      onError: (Object error) => updateSession(Future.error(error)),
+    );
+  }
+
+  @override
   void dispose() {
+    authSubscription?.cancel();
     landingScroll.dispose();
     super.dispose();
   }

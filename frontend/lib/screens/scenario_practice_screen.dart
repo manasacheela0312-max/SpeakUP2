@@ -99,6 +99,7 @@ class _ScenarioPracticeScreenState extends State<ScenarioPracticeScreen> {
       final prompt = _selected;
       if (prompt == null) throw StateError('Choose a prompt first.');
       final result = await _api.evaluateScenario(
+        idToken: await widget.account.tokenForOwner?.call(),
         filePath: speech.path,
         promptId: prompt.id,
       );
@@ -106,7 +107,9 @@ class _ScenarioPracticeScreenState extends State<ScenarioPracticeScreen> {
       final wordCount = result.transcript.trim().isEmpty
           ? 0
           : result.transcript.trim().split(RegExp(r'\s+')).length;
-      final sessionId = 'scenario_${DateTime.now().microsecondsSinceEpoch}';
+      final sessionId =
+          result.sessionId ??
+          'scenario_${DateTime.now().microsecondsSinceEpoch}';
       await widget.account.record(
         PracticeRecord(
           SessionHistoryItem(

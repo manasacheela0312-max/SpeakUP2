@@ -2,10 +2,12 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+Scenario = Literal["casual_chat", "college_viva", "office_standup", "ordering_food", "hr_screening"]
+
 
 class GuidedStart(BaseModel):
     session_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
-    scenario: str = Field(pattern=r"^[a-z_]{1,50}$")
+    scenario: Scenario
     level: Literal["foundation", "intermediate", "advanced"] = "intermediate"
     focus: Literal["fillers", "repetition", "pace", "pauses", "grammar", "structure"] = "structure"
     variation: int = Field(default=0, ge=0)

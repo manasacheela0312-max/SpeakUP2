@@ -46,7 +46,7 @@ class _AccountScreenState extends State<AccountScreen> {
           busy = false;
           error = e is AuthError
               ? e.message
-              : 'Could not access local storage. Please try again.';
+              : e.toString();
         });
       }
     }
@@ -84,7 +84,7 @@ class _AccountScreenState extends State<AccountScreen> {
                             style: Theme.of(context).textTheme.headlineMedium,
                           ),
                           const Text(
-                            'Your account stays on this device. Voice practice uses online services and saves transcripts on the server.',
+                            'Sign in securely to save your learning progress and practice sessions.',
                           ),
                           if (register)
                             TextFormField(
@@ -156,6 +156,34 @@ class _AccountScreenState extends State<AccountScreen> {
                                     child: CircularProgressIndicator(),
                                   )
                                 : Text(action),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: busy
+                                ? null
+                                : () async {
+                                    final navigator = Navigator.of(context);
+                                    setState(() {
+                                      busy = true;
+                                      error = null;
+                                    });
+                                    try {
+                                      final profile = await widget.auth
+                                          .signInWithGoogle();
+                                      if (!mounted) return;
+                                      navigator.pop(profile);
+                                    } catch (e) {
+                                      if (mounted) {
+                                        setState(() {
+                                          busy = false;
+                                          error = e is AuthError
+                                              ? e.message
+                                              : e.toString();
+                                        });
+                                      }
+                                    }
+                                  },
+                            icon: const Icon(Icons.account_circle_outlined),
+                            label: const Text('Continue with Google'),
                           ),
                           TextButton(
                             onPressed: busy

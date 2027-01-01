@@ -1,8 +1,8 @@
 import asyncio
-import re
 import logging
+import re
 import threading
-from typing import Any
+from typing import Annotated, Any
 
 import firebase_admin
 from fastapi import Depends, HTTPException, Request
@@ -18,20 +18,49 @@ _firebase_app_lock = threading.Lock()
 
 
 def _verify_firebase_token(token: str) -> dict[str, Any]:
+    settings = get_settings()
     try:
-        firebase_admin.get_app()
+        app = firebase_admin.get_app()
     except ValueError:
         with _firebase_app_lock:
             try:
-                firebase_admin.get_app()
+                app = firebase_admin.get_app()
             except ValueError:
-                firebase_admin.initialize_app()
+                credential = firebase_admin.credentials.ApplicationDefault()
+                credential_project_id = credential.project_id
+                if (
+                    credential_project_id
+                    and credential_project_id != settings.firebase_project_id
+                ):
+                    logger.error(
+                        "Firebase Admin credential project mismatch. configured=%s credential=%s",
+                        settings.firebase_project_id,
+                        credential_project_id,
+                    )
+                    raise RuntimeError(
+                        "Firebase Admin credentials belong to a different project"
+                    )
+                app = firebase_admin.initialize_app(
+                    credential=credential,
+                    options={"projectId": settings.firebase_project_id},
+                )
+                logger.info(
+                    "Firebase Admin initialized for project %s",
+                    settings.firebase_project_id,
+                )
+    if app.project_id and app.project_id != settings.firebase_project_id:
+        logger.error(
+            "Firebase Admin project mismatch. configured=%s initialized=%s",
+            settings.firebase_project_id,
+            app.project_id,
+        )
+        raise RuntimeError("Firebase Admin is initialized for a different project")
     return auth.verify_id_token(token, check_revoked=True)
 
 
 async def get_current_user(
     request: Request,
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
 ) -> dict[str, Any]:
     if credentials is None:
         settings = get_settings()
@@ -57,17 +86,20 @@ async def get_current_user(
         auth.InvalidIdTokenError,
         auth.ExpiredIdTokenError,
         auth.RevokedIdTokenError,
+        auth.UserNotFoundError,
+        auth.UserDisabledError,
         ValueError,
     ) as exc:
+        logger.warning("Firebase token rejected (%s)", type(exc).__name__)
         raise HTTPException(status_code=401, detail="Invalid Firebase ID token") from exc
     except FirebaseError as exc:
-        logger.exception("Firebase token verification failed")
+        logger.error("Firebase token verification failed (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=503,
             detail="Authentication service is unavailable",
         ) from exc
     except Exception as exc:
-        logger.exception("Firebase token verification failed")
+        logger.error("Firebase token verification failed (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=503,
             detail="Authentication service is unavailable",

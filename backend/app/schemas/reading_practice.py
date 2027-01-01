@@ -21,6 +21,7 @@ class ComparedWord(BaseModel):
 
 
 class ReadingEvaluationResponse(BaseModel):
+    session_id: str
     passage_id: str | None
     transcript: str
     words: list[ComparedWord]

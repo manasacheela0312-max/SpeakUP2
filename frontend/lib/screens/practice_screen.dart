@@ -68,6 +68,11 @@ class _PracticeScreenState extends State<PracticeScreen> {
     if (_needsOpening) _open();
   }
 
+  Future<String?> _token() async {
+    final refresh = widget.account?.tokenForOwner;
+    return refresh == null ? widget.idToken : await refresh();
+  }
+
   Future<void> _open() async {
     setState(() {
       _isBusy = true;
@@ -78,7 +83,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
         _sessionId,
         _selectedScenario,
         widget.plan!,
-        widget.idToken,
+        await _token(),
       );
       if (!mounted) return;
       setState(
@@ -188,7 +193,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
         filePath: recordedPath,
         sessionId: _sessionId,
         scenario: _selectedScenario,
-        idToken: widget.idToken,
+        idToken: await _token(),
       );
       if (!mounted) {
         return;
@@ -247,7 +252,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
     try {
       final summary = await _api.getSessionSummary(
         _sessionId,
-        idToken: widget.idToken,
+        idToken: await _token(),
       );
       if (!mounted) {
         return;
@@ -531,7 +536,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
     try {
       final account = widget.account;
       final sessions = account == null
-          ? await _api.getSessions(idToken: widget.idToken)
+          ? await _api.getSessions(idToken: await _token())
           : (await account.history()).map((record) => record.item).toList();
       if (!mounted) {
         return;

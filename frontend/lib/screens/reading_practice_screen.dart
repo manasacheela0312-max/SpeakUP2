@@ -183,12 +183,15 @@ class _ReadingPracticeScreenState extends State<ReadingPracticeScreen> {
       final passage = _selected;
       if (passage == null) throw StateError('Choose a passage first.');
       final result = await _api.evaluateReading(
+        idToken: await widget.account.tokenForOwner?.call(),
         filePath: speech.path,
         passageId: passage.id,
         durationSeconds: speech.duration.inMilliseconds / 1000,
       );
       if (!mounted) return;
-      final sessionId = 'reading_${DateTime.now().microsecondsSinceEpoch}';
+      final sessionId =
+          result.sessionId ??
+          'reading_${DateTime.now().microsecondsSinceEpoch}';
       await widget.account.record(
         PracticeRecord(
           SessionHistoryItem(

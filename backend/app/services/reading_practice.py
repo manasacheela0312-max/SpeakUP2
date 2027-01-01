@@ -1,8 +1,9 @@
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from difflib import SequenceMatcher
 
+from bson import ObjectId
 from pymongo.errors import PyMongoError
 
 from app import db
@@ -216,7 +217,9 @@ async def evaluate_reading(
         if measured_seconds > 0
         else 0.0
     )
+    attempt_id = ObjectId()
     result = ReadingEvaluationResponse(
+        session_id=f"reading_{attempt_id}",
         passage_id=passage_id,
         transcript=transcript,
         words=words,
@@ -230,14 +233,17 @@ async def evaluate_reading(
     try:
         await db.mongo_database[READING_COLLECTION].insert_one(
             {
+                "_id": attempt_id,
                 "user_id": user_id,
                 "passage_id": passage_id,
                 "wpm": wpm,
                 "accuracy_percent": accuracy,
                 "total_words": len(words),
                 "issue_count": result.total_issue_count,
+                "missed_words": result.missed_word_count,
+                "mispronounced_words": result.mispronounced_count,
                 "duration_seconds": measured_seconds,
-                "created_at": datetime.now(timezone.utc),
+                "created_at": datetime.now(UTC),
             }
         )
     except PyMongoError as exc:

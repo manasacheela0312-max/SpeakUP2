@@ -1,10 +1,18 @@
 import time
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    UploadFile,
+)
 
 from app.api.dependencies import get_current_user
-from app.schemas.practice import GuidedStart, Opening, WordAudio, WordRequest
+from app.schemas.practice import GuidedStart, Opening, Scenario, WordAudio, WordRequest
 from app.schemas.turn import TurnResponse
 from app.services.audio_validation import validate_audio_upload
 from app.services.disfluency import cache_patterns
@@ -30,10 +38,10 @@ async def _conversation_audio(reply: str) -> str:
 @router.post("/api/v1/turn", response_model=TurnResponse)
 async def create_turn(
     background_tasks: BackgroundTasks,
-    audio: UploadFile = File(...),
-    session_id: str = Form(...),
-    scenario: str = Form("casual_chat"),
-    current_user: dict[str, Any] = Depends(get_current_user),
+    audio: Annotated[UploadFile, File()],
+    session_id: Annotated[str, Form()],
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+    scenario: Annotated[Scenario, Form()] = "casual_chat",
 ) -> TurnResponse:
     started_at = time.perf_counter()
     audio_bytes = await audio.read()
@@ -75,20 +83,26 @@ async def create_turn(
 
 @router.post("/api/v1/conversations/start")
 async def start_conversation(
-    plan: GuidedStart, current_user: dict[str, Any] = Depends(get_current_user),
+    plan: GuidedStart,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
 ) -> Opening:
     uid = current_user["uid"]
     await consume_turn_quota(uid)
     try:
-        reply = await generate_partner_reply(uid, plan.session_id, "", plan.scenario, None, plan)
-        return Opening(ai_reply_text=reply, audio_base64=await _conversation_audio(reply))
+        reply = await generate_partner_reply(
+            uid, plan.session_id, "", plan.scenario, None, plan
+        )
+        return Opening(
+            ai_reply_text=reply, audio_base64=await _conversation_audio(reply)
+        )
     except TurnProcessingError as exc:
         raise HTTPException(exc.status_code, exc.detail) from exc
 
 
 @router.post("/api/v1/pronunciation")
 async def pronounce(
-    request: WordRequest, current_user: dict[str, Any] = Depends(get_current_user),
+    request: WordRequest,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
 ) -> WordAudio:
     await consume_turn_quota(current_user["uid"])
     try:

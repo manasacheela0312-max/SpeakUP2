@@ -172,10 +172,27 @@ def test_get_sessions_returns_authenticated_users_recent_sessions(monkeypatch) -
                 },
             ]
 
+    class EmptySessionCursor:
+        def sort(self, field, direction):
+            assert field == "last_active_at" and direction == -1
+            return self
+
+        def limit(self, count):
+            assert count == 20
+            return self
+
+        async def to_list(self, length):
+            assert length == 20
+            return []
+
     class FakeCollection:
         def aggregate(self, pipeline):
             captured_pipeline.extend(pipeline)
             return FakeCursor()
+
+        def find(self, query):
+            assert query == {"user_id": "user-456"}
+            return EmptySessionCursor()
 
     class FakeDatabase:
         def __getitem__(self, collection_name):

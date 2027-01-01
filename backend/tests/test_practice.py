@@ -1,4 +1,5 @@
 import asyncio
+import json as jsonlib
 from types import SimpleNamespace
 
 import pytest
@@ -8,14 +9,13 @@ from fastapi.testclient import TestClient
 from app.api import dependencies
 from app.api.routes import turn
 from app.main import app
-from app.schemas.practice import GuidedStart
-from app.services import partner_agent
-from app.services.disfluency import fillers, patterns
-from app.services.fluency import compute_fluency_score
-from app.services import session_summary
-from app.schemas.turn import WordTiming
 from app.schemas.grammar_coach import GrammarCoachResult
+from app.schemas.practice import GuidedStart
+from app.schemas.turn import WordTiming
+from app.services import partner_agent, session_summary
+from app.services.disfluency import fillers, patterns
 from app.services.errors import TurnProcessingError
+from app.services.fluency import compute_fluency_score
 from tests.test_turn import _wav_audio
 
 
@@ -60,7 +60,7 @@ def test_word_audio_has_no_accuracy(client):
 
 
 def test_guided_opening_and_followup(monkeypatch, client):
-    saved, prompts = [], []
+    saved, prompts, saved_sessions = [], [], []
 
     class History:
         async def update_many(self, query, changes):
@@ -107,13 +107,26 @@ def test_guided_opening_and_followup(monkeypatch, client):
             pass
 
         async def post(self, url, headers, json):
+            if "response_format" in json:
+                review = jsonlib.dumps({"verdict": "neutral", "evidence": []})
+                return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {
+                    "choices": [{"message": {"content": review}}]
+                })
             prompts.append(json["messages"])
             question = "What are you studying?" if not saved else "Why did you choose art?"
             return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {
                 "choices": [{"message": {"content": question}}]
             })
 
-    monkeypatch.setattr(partner_agent.db, "mongo_database", {"conversation_messages": History()})
+    class Sessions:
+        async def update_one(self, query, changes, *, upsert):
+            saved_sessions.append({**query, **changes["$setOnInsert"], **changes["$set"]})
+            assert upsert is True
+
+    monkeypatch.setattr(partner_agent.db, "mongo_database", {
+        "conversation_messages": History(),
+        "conversation_sessions": Sessions(),
+    })
     monkeypatch.setattr(partner_agent, "get_settings", lambda: SimpleNamespace(
         groq_api_key="fixture", groq_chat_model="fixture"))
     monkeypatch.setattr(partner_agent.httpx, "AsyncClient", Chat)
@@ -122,6 +135,8 @@ def test_guided_opening_and_followup(monkeypatch, client):
         response = client.post("/api/v1/conversations/start", json=plan.model_dump())
         assert response.json()["ai_reply_text"] == "What are you studying?"
     assert [r["role"] for r in saved] == ["assistant"]
+    assert len(saved_sessions) == 1
+    assert all(row["user_id"] == "owner" and row["session_id"] == "s" for row in saved_sessions)
     async def transcribe(*args):
         return "Art", [WordTiming(word="Art", start=0, end=0.5)]
 
@@ -142,7 +157,9 @@ def test_guided_opening_and_followup(monkeypatch, client):
     assert [r["role"] for r in saved] == ["assistant", "user", "assistant"]
     assert "uninterrupted" in prompts[1][0]["content"]
     assert "foundation" in prompts[1][0]["content"]
-    assert prompts[1][1]["content"] == saved[0]["content"]
+    assert [m["role"] for m in prompts[1]] == ["system", "user"]
+    assert saved[0]["content"] not in prompts[1][1]["content"]
+    assert jsonlib.loads(prompts[1][1]["content"])["latest_speech"] == "Art"
 
 
 def test_development_profiles_are_distinct(monkeypatch):
@@ -161,11 +178,13 @@ def test_delete_only_owner(client, monkeypatch):
         async def delete_many(self, query):
             assert query == {"user_id": "owner"}
 
-    class Collections:
-        def __getitem__(self, _name):
-            return Messages()
+    class Users:
+        async def update_one(self, query, update):
+            assert query == {"_id": "owner"}
 
-    monkeypatch.setattr(partner_agent.db, "mongo_database", Collections())
+    monkeypatch.setattr(partner_agent.db, "mongo_database", {
+        **{name: Messages() for name in session_summary.PRACTICE_COLLECTIONS}, "users": Users()
+    })
     assert client.delete("/api/v1/user/data").status_code == 204
 
 
@@ -206,3 +225,57 @@ def test_no_groq_key_is_actionable(client, monkeypatch):
                            json={"session_id": "s", "scenario": "college_viva"})
     assert response.status_code == 503
     assert "GROQ_API_KEY" in response.json()["detail"]
+
+
+def test_account_delete_requires_recent_firebase_login(client):
+    assert client.delete("/api/v1/user/data?scope=account").status_code == 403
+    assert client.delete("/api/v1/user/data?scope=invalid").status_code == 422
+
+
+def test_partial_deletion_is_not_acknowledged_and_retry_clears_metadata(client, monkeypatch):
+    from pymongo.errors import PyMongoError
+
+    state = {"progress": {"xp": 10}}
+    deleted = []
+
+    class Users:
+        async def update_one(self, query, update):
+            assert query == {"_id": "owner"}
+            state.update(update.get("$set", {}))
+            for field in update.get("$unset", {}):
+                state.pop(field, None)
+
+    class Collection:
+        def __init__(self, name):
+            self.name = name
+
+        async def delete_many(self, query):
+            assert query == {"user_id": "owner"}
+            if self.name == "sessions" and len(deleted) == 1:
+                raise PyMongoError("temporary interruption")
+            deleted.append(self.name)
+
+    monkeypatch.setattr(partner_agent.db, "mongo_database", {
+        "users": Users(), "conversation_messages": Collection("messages"),
+        "conversation_sessions": Collection("sessions"),
+        "reading_attempts": Collection("reading"),
+        "scenario_attempts": Collection("scenario"),
+    })
+    assert client.delete("/api/v1/user/data").status_code == 503
+    assert state == {"clearing": True}
+    assert client.delete("/api/v1/user/data").status_code == 204
+    assert state == {}
+    assert deleted == ["messages", "messages", "sessions", "scenario", "reading"]
+
+
+def test_unknown_scenario_is_rejected_before_ai_calls(client, monkeypatch):
+    async def unexpected(*args):
+        raise AssertionError("AI should not be contacted")
+
+    monkeypatch.setattr(turn, "transcribe_audio", unexpected)
+    monkeypatch.setattr(turn, "generate_partner_reply", unexpected)
+    plan = {"session_id": "s", "scenario": "change_your_role"}
+    assert client.post("/api/v1/conversations/start", json=plan).status_code == 422
+    result = client.post("/api/v1/turn", data=plan,
+                         files={"audio": ("answer.wav", _wav_audio(1), "audio/wav")})
+    assert result.status_code == 422

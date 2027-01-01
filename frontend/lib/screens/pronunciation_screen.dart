@@ -14,11 +14,13 @@ class PronunciationScreen extends StatefulWidget {
     super.key,
     required this.account,
     required this.history,
+    this.getIdToken,
     this.player,
   });
   final AudioPlayer? player;
   final AccountStore account;
   final List<WordPractice> history;
+  final Future<String?> Function()? getIdToken;
   @override
   State<PronunciationScreen> createState() => _PronunciationScreenState();
 }
@@ -89,7 +91,7 @@ class _PronunciationScreenState extends State<PronunciationScreen> {
       return;
     }
 
-    sample ??= await api.pronounce(word);
+    sample ??= await api.pronounce(word, idToken: await widget.getIdToken?.call());
     if (!mounted) return;
     await play(sample!, 'audio/mpeg');
     if (!logged && mounted) {

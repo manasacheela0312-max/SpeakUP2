@@ -32,6 +32,7 @@ class ScenarioAssessment(BaseModel):
 
 
 class ScenarioEvaluationResponse(BaseModel):
+    session_id: str
     prompt_id: str
     transcript: str
     fluency: FluencyMetrics

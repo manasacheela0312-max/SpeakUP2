@@ -172,6 +172,50 @@ class SessionHistoryItem {
       );
 }
 
+class ConversationMessage {
+  const ConversationMessage({
+    required this.role,
+    required this.content,
+    required this.createdAt,
+  });
+
+  final String role;
+  final String content;
+  final DateTime createdAt;
+
+  factory ConversationMessage.fromJson(Map<String, dynamic> json) =>
+      ConversationMessage(
+        role: json['role'] as String,
+        content: json['content'] as String,
+        createdAt: DateTime.parse(json['created_at'] as String),
+      );
+}
+
+class SessionDetail {
+  const SessionDetail({
+    required this.sessionId,
+    required this.scenario,
+    required this.messages,
+    this.summary,
+  });
+
+  final String sessionId;
+  final String scenario;
+  final List<ConversationMessage> messages;
+  final SessionSummary? summary;
+
+  factory SessionDetail.fromJson(Map<String, dynamic> json) => SessionDetail(
+    sessionId: json['session_id'] as String,
+    scenario: json['scenario'] as String,
+    messages: (json['messages'] as List<dynamic>)
+        .map((row) => ConversationMessage.fromJson(row as Map<String, dynamic>))
+        .toList(),
+    summary: json['summary'] == null
+        ? null
+        : SessionSummary.fromJson(json['summary'] as Map<String, dynamic>),
+  );
+}
+
 class SpeakUpApi {
   SpeakUpApi({this.profileId, String? baseUrl, http.Client? client})
     : baseUrl = _normalizeBaseUrl(baseUrl ?? defaultBaseUrl),
@@ -416,7 +460,7 @@ class SpeakUpApi {
   Future<Map<String, dynamic>> updateProfile(
     Map<String, dynamic> profile, {
     String? idToken,
-  }) async => _post('profile', profile, idToken);
+  }) async => _sendJson('profile', profile, idToken, put: true);
 
   Future<Map<String, dynamic>> getDashboardStats({String? idToken}) async {
     final decoded = await _getJson('/api/v1/dashboard/stats', idToken);
@@ -426,31 +470,32 @@ class SpeakUpApi {
     return decoded;
   }
 
-  Future<Map<String, dynamic>> _post(
+  Future<Map<String, dynamic>> _sendJson(
     String path,
     Map<String, dynamic> data,
-    String? token,
-  ) async {
+    String? token, {
+    bool put = false,
+  }) async {
+    final method = put ? 'PUT' : 'POST';
+    final send = put ? _client.put : _client.post;
     final uri = _uri('/api/v1/$path');
     late final http.Response response;
     try {
-      response = await _client
-          .post(
-            uri,
-            headers: {..._headers(token), 'Content-Type': 'application/json'},
-            body: jsonEncode(data),
-          )
-          .timeout(const Duration(seconds: 60));
-    } on http.ClientException {
+      response = await send(
+        uri,
+        headers: {..._headers(token), 'Content-Type': 'application/json'},
+        body: jsonEncode(data),
+      ).timeout(const Duration(seconds: 60));
+    } on http.ClientException catch (error) {
       throw SpeakUpApiException(
-        'Cannot connect to $baseUrl. Check the server and your connection, then retry.',
+        'Cannot connect to $baseUrl. Network error: ${error.message}',
       );
-    } on TimeoutException {
-      throw SpeakUpApiException('POST $uri timed out. Please retry.');
+    } on TimeoutException catch (error) {
+      throw SpeakUpApiException('$method $uri timed out: $error');
     }
     if (response.statusCode == 404) {
       throw SpeakUpApiException(
-        'POST $uri returned 404. This server is missing the practice route. Deploy the updated backend or check SPEAKUP_API_URL.',
+        '$method $uri returned 404. This API route is missing on the selected backend. Deploy the updated backend or check SPEAKUP_API_URL.',
         statusCode: 404,
       );
     }
@@ -460,13 +505,21 @@ class SpeakUpApi {
     );
   }
 
+  Future<Map<String, dynamic>> syncProfile(String idToken, {String? name}) =>
+      _sendJson('users/me', {'name': ?name}, idToken);
+
+  Future<Map<String, dynamic>> syncProgress(
+    String token,
+    Map<String, dynamic> data,
+  ) => _sendJson('users/me/progress', data, token);
+
   Future<({String text, String audio})> start(
     String id,
     String scenario,
     Map<String, dynamic> plan,
     String? token,
   ) async {
-    final result = await _post('conversations/start', {
+    final result = await _sendJson('conversations/start', {
       ...plan,
       'session_id': id,
       'scenario': scenario,
@@ -478,7 +531,7 @@ class SpeakUpApi {
   }
 
   Future<Uint8List> pronounce(String word, {String? idToken}) async {
-    final result = await _post('pronunciation', {'word': word}, idToken);
+    final result = await _sendJson('pronunciation', {'word': word}, idToken);
     final raw = result['audio_base64'];
     if (raw is! String || raw.trim().isEmpty) {
       throw const SpeakUpApiException(
@@ -583,6 +636,19 @@ class SpeakUpApi {
               SessionHistoryItem.fromJson(session as Map<String, dynamic>),
         )
         .toList();
+  }
+
+  Future<SessionDetail> getSessionDetail(
+    String sessionId, {
+    String? idToken,
+  }) async {
+    final response = await _client.get(
+      _uri('/api/v1/sessions/${Uri.encodeComponent(sessionId)}/detail'),
+      headers: _headers(idToken),
+    );
+    return SessionDetail.fromJson(
+      _decodeObjectResponse(response.statusCode, response.body),
+    );
   }
 
   void close() {

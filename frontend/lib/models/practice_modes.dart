@@ -22,7 +22,9 @@ class ScenarioPrompt {
 }
 
 class ScenarioEvaluation {
+  final String? sessionId;
   const ScenarioEvaluation({
+    this.sessionId,
     required this.promptId,
     required this.transcript,
     required this.wpm,
@@ -41,6 +43,7 @@ class ScenarioEvaluation {
   factory ScenarioEvaluation.fromJson(Map<String, dynamic> json) {
     final fluency = json['fluency'] as Map<String, dynamic>;
     return ScenarioEvaluation(
+      sessionId: json['session_id'] as String?,
       promptId: json['prompt_id'] as String,
       transcript: json['transcript'] as String,
       wpm: (fluency['wpm'] as num).toDouble(),
@@ -89,7 +92,9 @@ class ComparedWord {
 }
 
 class ReadingEvaluation {
+  final String? sessionId;
   const ReadingEvaluation({
+    this.sessionId,
     required this.passageId,
     required this.transcript,
     required this.words,
@@ -110,6 +115,7 @@ class ReadingEvaluation {
 
   factory ReadingEvaluation.fromJson(Map<String, dynamic> json) =>
       ReadingEvaluation(
+        sessionId: json['session_id'] as String?,
         passageId: json['passage_id'] as String?,
         transcript: json['transcript'] as String,
         words: (json['words'] as List)
